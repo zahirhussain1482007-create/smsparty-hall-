@@ -1,0 +1,159 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { createClient } from "@/lib/supabase/server";
+import { requireStaff } from "@/lib/auth";
+
+export async function createVendor(formData: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+
+  const name = String(formData.get("name") ?? "").trim();
+  const category = String(formData.get("category") ?? "other");
+  const contact_person = String(formData.get("contact_person") ?? "").trim() || null;
+  const phone = String(formData.get("phone") ?? "").trim() || null;
+  const email = String(formData.get("email") ?? "").trim() || null;
+  const address = String(formData.get("address") ?? "").trim() || null;
+  const commission_type = String(formData.get("commission_type") ?? "none");
+  const commission_rate = formData.get("commission_rate") ? Number(formData.get("commission_rate")) : null;
+  const commission_fixed = formData.get("commission_fixed") ? Number(formData.get("commission_fixed")) : null;
+  const commission_agreement = String(formData.get("commission_agreement") ?? "").trim() || null;
+  const notes = String(formData.get("notes") ?? "").trim() || null;
+
+  if (!name) return;
+
+  await supabase.from("vendors").insert({
+    name,
+    category,
+    contact_person,
+    phone,
+    email,
+    address,
+    commission_type,
+    commission_rate,
+    commission_fixed,
+    commission_agreement,
+    notes,
+  });
+
+  revalidatePath("/admin/vendors");
+}
+
+export async function toggleVendorActive(id: string, isActive: boolean) {
+  await requireStaff();
+  const supabase = await createClient();
+  await supabase.from("vendors").update({ is_active: !isActive }).eq("id", id);
+  revalidatePath("/admin/vendors");
+}
+
+export async function createReferral(formData: FormData) {
+  const me = await requireStaff();
+  const supabase = await createClient();
+
+  const booking_id = String(formData.get("booking_id") ?? "");
+  const vendor_id = String(formData.get("vendor_id") ?? "");
+  const category = String(formData.get("category") ?? "other");
+  const requirements = String(formData.get("requirements") ?? "").trim() || null;
+  if (!booking_id || !vendor_id) return;
+
+  const [{ data: booking }, { data: vendor }] = await Promise.all([
+    supabase.from("bookings").select("customer_id").eq("id", booking_id).maybeSingle(),
+    supabase.from("vendors").select("commission_type, commission_rate, commission_fixed").eq("id", vendor_id).maybeSingle(),
+  ]);
+  if (!booking) return;
+
+  const { data: ref, error } = await supabase
+    .from("vendor_referrals")
+    .insert({
+      booking_id,
+      customer_id: booking.customer_id,
+      vendor_id,
+      category,
+      referred_by: me.id,
+    })
+    .select("id")
+    .single();
+  if (error || !ref) return;
+
+  await supabase.from("vendor_assignments").upsert(
+    { booking_id, vendor_id, requirements },
+    { onConflict: "booking_id,vendor_id" },
+  );
+
+  const cType = vendor?.commission_type ?? "none";
+  const expected = cType === "fixed" ? vendor?.commission_fixed ?? null : null;
+  await supabase.from("vendor_commissions").insert({
+    referral_id: ref.id,
+    commission_type: cType,
+    agreed_rate: vendor?.commission_rate ?? null,
+    agreed_fixed: vendor?.commission_fixed ?? null,
+    expected_amount: expected,
+    status: cType === "none" ? "not_agreed" : "agreed",
+  });
+
+  revalidatePath("/admin/referrals");
+  revalidatePath("/admin/commissions");
+  revalidatePath(`/admin/bookings/${booking_id}`);
+}
+
+export async function updateCommission(formData: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const id = String(formData.get("id") ?? "");
+  const deal_amount = formData.get("deal_amount") ? Number(formData.get("deal_amount")) : null;
+  const commission_type = String(formData.get("commission_type") ?? "none");
+  const agreed_rate = formData.get("agreed_rate") ? Number(formData.get("agreed_rate")) : null;
+  const agreed_fixed = formData.get("agreed_fixed") ? Number(formData.get("agreed_fixed")) : null;
+  const status = String(formData.get("status") ?? "agreed");
+  if (!id) return;
+
+  let expected_amount: number | null = null;
+  if (commission_type === "percentage" && deal_amount != null && agreed_rate != null) {
+    expected_amount = Math.round((deal_amount * agreed_rate) / 100 * 100) / 100;
+  } else if (commission_type === "fixed" && agreed_fixed != null) {
+    expected_amount = agreed_fixed;
+  }
+
+  await supabase
+    .from("vendor_commissions")
+    .update({ deal_amount, commission_type, agreed_rate, agreed_fixed, expected_amount, status })
+    .eq("id", id);
+
+  revalidatePath("/admin/commissions");
+  revalidatePath("/admin");
+}
+
+export async function recordCommissionPayment(formData: FormData) {
+  const me = await requireStaff();
+  const supabase = await createClient();
+  const commission_id = String(formData.get("commission_id") ?? "");
+  const amount = Number(formData.get("amount"));
+  const mode = String(formData.get("mode") ?? "upi");
+  const received_on = String(formData.get("received_on") ?? "") || new Date().toISOString().slice(0, 10);
+  const reference = String(formData.get("reference") ?? "").trim() || null;
+
+  if (!commission_id || Number.isNaN(amount) || amount <= 0) return;
+
+  await supabase.from("vendor_commission_payments").insert({
+    commission_id,
+    amount,
+    mode,
+    received_on,
+    reference,
+    recorded_by: me.id,
+  });
+
+  const [{ data: comm }, { data: pays }] = await Promise.all([
+    supabase.from("vendor_commissions").select("expected_amount").eq("id", commission_id).maybeSingle(),
+    supabase.from("vendor_commission_payments").select("amount").eq("commission_id", commission_id),
+  ]);
+
+  const paid = (pays ?? []).reduce((s, p) => s + Number(p.amount), 0);
+  const exp = Number(comm?.expected_amount ?? 0);
+  const nextStatus = exp > 0 && paid >= exp ? "received" : "partially_received";
+  await supabase.from("vendor_commissions").update({ status: nextStatus }).eq("id", commission_id);
+
+  revalidatePath("/admin/commissions");
+  revalidatePath("/admin/vendors");
+  revalidatePath("/admin");
+}

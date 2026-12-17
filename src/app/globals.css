@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+/* SMS Party Hall official palette */
+@theme inline {
+  --color-royal: #3c1e4b;
+  --color-royal-700: #4d2a5f;
+  --color-royal-900: #2e1639;
+  --color-gold: #f6d63e;
+  --color-gold-600: #e3c22a;
+  --color-champagne: #eed985;
+  --color-ivory: #f8f4ec;
+  --color-plum: #29212d;
+  --color-muted: #6b6270;
+  --color-danger: #a8434a;
+  --color-success: #3f7d5a;
+  --font-sans: var(--font-inter);
+  --font-serif: var(--font-playfair);
+}
+
+:root {
+  --background: #f8f4ec;
+  --foreground: #29212d;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-inter), system-ui, sans-serif;
+}
+
+h1, h2, h3, .font-heading {
+  font-family: var(--font-playfair), Georgia, serif;
+  color: var(--color-plum);
+}
+
+.money { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+.skeleton {
+  background: linear-gradient(90deg, #efe9dc 25%, #f8f4ec 50%, #efe9dc 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite;
+  border-radius: 6px;
+}
+
+:focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
