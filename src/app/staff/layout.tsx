@@ -1,9 +1,11 @@
+import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { StaffShell } from "@/components/staff-shell";
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
   const me = await requireStaff();
+  if (me.role === "admin") redirect("/admin");
   const supabase = await createClient();
 
   const [overdueRes, balancesRes] = await Promise.all([

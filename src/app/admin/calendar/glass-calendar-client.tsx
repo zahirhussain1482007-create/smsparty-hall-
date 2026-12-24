@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Check, ChevronLeft, ChevronRight, Clock, Edit3, ExternalLink, Plus, X } from "lucide-react";
 import { clsx } from "clsx";
 import { btn, fmtDate, inputCls, inr } from "@/components/ui";
@@ -44,6 +44,9 @@ export function GlassCalendarClient({
   bookings: GlassBookingItem[];
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const isStaffPortal = pathname.startsWith("/staff");
+  const paymentsPath = isStaffPortal ? "/staff/payments" : "/admin/payments";
   const [view, setView] = useState<"month" | "week" | "day">("month");
   const [cursor, setCursor] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
@@ -548,10 +551,12 @@ export function GlassCalendarClient({
             </div>
 
             <footer className="flex flex-wrap gap-2.5 border-t border-champagne/40 bg-ivory/70 p-4">
-              <Link href={`/admin/bookings/${selectedBooking.id}`} className={`${btn.royal} flex-1`}>
-                <ExternalLink className="h-4 w-4" />View Details
-              </Link>
-              <Link href={`/admin/payments?booking=${selectedBooking.id}`} className={`${btn.primary} flex-1`}>
+              {!isStaffPortal && (
+                <Link href={`/admin/bookings/${selectedBooking.id}`} className={`${btn.royal} flex-1`}>
+                  <ExternalLink className="h-4 w-4" />View Details
+                </Link>
+              )}
+              <Link href={`${paymentsPath}?booking=${selectedBooking.id}`} className={`${btn.primary} flex-1`}>
                 <Edit3 className="h-4 w-4" />Record Payment
               </Link>
             </footer>
@@ -634,7 +639,7 @@ export function GlassCalendarClient({
             </dl>
 
             <div className="mt-6 flex flex-wrap gap-3">
-              {confirmedModal.bookingId && (
+              {confirmedModal.bookingId && !isStaffPortal && (
                 <Link href={`/admin/bookings/${confirmedModal.bookingId}`} className={`${btn.secondary} flex-1`}>
                   View Booking
                 </Link>

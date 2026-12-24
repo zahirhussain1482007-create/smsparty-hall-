@@ -1,8 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { requireStaff } from "@/lib/auth";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { requireAdmin, requireStaff } from "@/lib/auth";
 
 export async function saveHall(formData: FormData) {
   await requireStaff();
@@ -77,5 +77,46 @@ export async function updateUserProfile(formData: FormData) {
   if (!id || !["admin", "employee", "vendor"].includes(role)) return;
 
   await supabase.from("profiles").update({ role, is_active }).eq("id", id);
+  revalidatePath("/admin/settings");
+}
+
+export async function createUserAccount(formData: FormData) {
+  await requireAdmin();
+  const full_name = String(formData.get("full_name") ?? "").trim();
+  const email = String(formData.get("email") ?? "").trim();
+  const password = String(formData.get("password") ?? "");
+  const role = String(formData.get("role") ?? "employee");
+
+  if (!full_name || !email || password.length < 6 || !["admin", "employee", "vendor"].includes(role)) {
+    return;
+  }
+
+  const adminDb = createServiceClient();
+  const { data: created, error } = await adminDb.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: { full_name },
+  });
+  if (error || !created.user) return;
+
+  await adminDb
+    .from("profiles")
+    .update({ full_name, role, is_active: true })
+    .eq("id", created.user.id);
+
+  revalidatePath("/admin/settings");
+}
+
+export async function removeUserAccount(id: string) {
+  const me = await requireAdmin();
+  if (!id || id === me.id) return;
+
+  const adminDb = createServiceClient();
+  const { error } = await adminDb.auth.admin.deleteUser(id);
+  if (error) {
+    // Preserve audit/financial integrity if user is referenced by bookings/payments: deactivate instead.
+    await adminDb.from("profiles").update({ is_active: false }).eq("id", id);
+  }
   revalidatePath("/admin/settings");
 }

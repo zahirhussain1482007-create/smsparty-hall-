@@ -46,3 +46,58 @@ export async function recordStaffPayment(formData: FormData) {
   revalidatePath("/admin", "layout");
   redirect(`${base}?ok=1`);
 }
+
+export async function recordStaffPaymentJsonAction(payload: {
+  booking_id: string;
+  kind: "advance" | "subsequent" | "final";
+  amount: number;
+  mode: string;
+  txn_date: string;
+  reference?: string;
+  notes?: string;
+}): Promise<{ ok: boolean; error?: string; receiptId?: string; receiptNo?: string }> {
+  await requireStaff();
+  const supabase = await createClient();
+
+  if (!payload.booking_id || Number.isNaN(payload.amount) || payload.amount <= 0) {
+    return { ok: false, error: "Payment amount must be greater than zero." };
+  }
+  if (!["advance", "subsequent", "final"].includes(payload.kind)) {
+    return { ok: false, error: "Invalid payment type." };
+  }
+
+  const { data: payId, error } = await supabase.rpc("record_payment", {
+    p_booking: payload.booking_id,
+    p_kind: payload.kind,
+    p_amount: payload.amount,
+    p_mode: payload.mode,
+    p_txn_date: payload.txn_date || new Date().toISOString().slice(0, 10),
+    p_reference: payload.reference?.trim() || null,
+    p_notes: payload.notes?.trim() || null,
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  let receiptId: string | undefined;
+  let receiptNo: string | undefined;
+  if (payId) {
+    const { data: rec } = await supabase
+      .from("receipts")
+      .select("id, receipt_no")
+      .eq("payment_id", payId)
+      .maybeSingle();
+    receiptId = rec?.id;
+    receiptNo = rec?.receipt_no;
+  }
+
+  revalidatePath("/staff/payments");
+  revalidatePath("/staff");
+  revalidatePath("/admin", "layout");
+  revalidatePath("/admin/payments");
+  revalidatePath("/admin/reports");
+  revalidatePath("/admin");
+
+  return { ok: true, receiptId, receiptNo };
+}

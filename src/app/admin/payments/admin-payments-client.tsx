@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronUp, Loader2, Receipt, Search, X } from "lucide-react";
 import { EmptyState, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
 import { recordAdminPaymentAction } from "./actions";
+import { recordStaffPaymentJsonAction } from "@/app/staff/payments/actions";
 
 export type PaymentTxnItem = {
   id: string;
@@ -49,10 +50,13 @@ const PAYMENT_MODES_OPTIONS = [
 export function AdminPaymentsClient({
   bookings,
   initialBookingId,
+  portalMode = "admin",
 }: {
   bookings: AdminBookingPaymentSummary[];
   initialBookingId?: string;
+  portalMode?: "admin" | "staff";
 }) {
+  const isStaff = portalMode === "staff";
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string>(initialBookingId ?? "");
@@ -136,16 +140,26 @@ export function AdminPaymentsClient({
     }
 
     start(async () => {
-      const res = await recordAdminPaymentAction({
-        booking_id: selectedBooking.booking_id,
-        kind,
-        amount: amt,
-        mode,
-        txn_date: txnDate,
-        reference,
-        notes,
-        authorize_overpayment: authorizeOverpay,
-      });
+      const res = isStaff
+        ? await recordStaffPaymentJsonAction({
+            booking_id: selectedBooking.booking_id,
+            kind,
+            amount: amt,
+            mode,
+            txn_date: txnDate,
+            reference,
+            notes,
+          })
+        : await recordAdminPaymentAction({
+            booking_id: selectedBooking.booking_id,
+            kind,
+            amount: amt,
+            mode,
+            txn_date: txnDate,
+            reference,
+            notes,
+            authorize_overpayment: authorizeOverpay,
+          });
       if (!res.ok) {
         setFormErr(res.error ?? "Failed to record payment.");
       } else {
@@ -326,7 +340,7 @@ export function AdminPaymentsClient({
                     </p>
                   </div>
                 </div>
-                {successInfo.receiptId && (
+                {successInfo.receiptId && !isStaff && (
                   <Link href={`/admin/receipts/${successInfo.receiptId}`} className={btn.royal}>
                     <Receipt className="h-4 w-4 text-gold" />View / Print Receipt
                   </Link>
@@ -417,7 +431,7 @@ export function AdminPaymentsClient({
                 </div>
               </div>
 
-              {Number(amount) > selectedBooking.balance && (
+              {!isStaff && Number(amount) > selectedBooking.balance && (
                 <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
                   <input
                     type="checkbox"
@@ -429,7 +443,7 @@ export function AdminPaymentsClient({
                 </label>
               )}
 
-              {selectedBooking.booking_status === "cancelled" && (
+              {!isStaff && selectedBooking.booking_status === "cancelled" && (
                 <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
                   <input
                     type="checkbox"
@@ -489,13 +503,17 @@ export function AdminPaymentsClient({
                         <td className={`${tableCls.td} font-semibold text-plum`}>{r.txn_id}</td>
                         <td className={`${tableCls.td} font-medium text-plum`}>{r.customer_name}</td>
                         <td className={tableCls.td}>
-                          <Link
-                            href={`/admin/bookings/${r.booking_id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="font-semibold text-[#50365F] hover:underline"
-                          >
-                            #{r.booking_no}
-                          </Link>
+                          {isStaff ? (
+                            <span className="font-semibold text-[#50365F]">#{r.booking_no}</span>
+                          ) : (
+                            <Link
+                              href={`/admin/bookings/${r.booking_id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-semibold text-[#50365F] hover:underline"
+                            >
+                              #{r.booking_no}
+                            </Link>
+                          )}
                         </td>
                         <td className={`${tableCls.td} money text-right text-base font-bold text-plum`}>
                           {inr(r.total_paid)}
@@ -552,7 +570,7 @@ export function AdminPaymentsClient({
                                     <span className="money font-bold text-plum">
                                       {item.kind === "refund" ? "−" : ""}{inr(item.amount)}
                                     </span>
-                                    {item.receipt_id && (
+                                    {item.receipt_id && !isStaff && (
                                       <Link
                                         href={`/admin/receipts/${item.receipt_id}`}
                                         className="font-semibold text-royal hover:underline"

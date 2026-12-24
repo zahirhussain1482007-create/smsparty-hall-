@@ -32,7 +32,7 @@ export function StaffShell({
     <div className="min-h-screen bg-ivory">
       <RealtimeSync />
       {/* Compact Desktop Sidebar: ONLY 3 main sections */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col bg-royal text-white md:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col bg-[#302039] text-white md:flex">
         <div className="flex h-16 items-center gap-2.5 border-b border-white/10 px-4">
           <Image
             src="/logo.jpg"
@@ -64,7 +64,7 @@ export function StaffShell({
                 className={clsx(
                   "flex items-center gap-3 rounded-md border-l-[3px] px-3 py-2.5 text-sm font-medium transition-colors",
                   on
-                    ? "border-gold bg-white/10 text-white"
+                    ? "border-[#D6B875] bg-white/10 text-white"
                     : "border-transparent text-white/75 hover:bg-white/10 hover:text-white",
                 )}
               >
@@ -81,14 +81,6 @@ export function StaffShell({
         </nav>
 
         <div className="border-t border-white/10 p-3">
-          {user.role === "admin" && (
-            <Link
-              href="/admin"
-              className="mb-2 block rounded-md border border-champagne/30 px-3 py-1.5 text-center text-xs text-champagne hover:bg-white/10"
-            >
-              Switch to Admin View
-            </Link>
-          )}
           <div className="flex items-center gap-2.5">
             <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-champagne text-xs font-semibold text-royal">
               {(user.name || "S").charAt(0).toUpperCase()}

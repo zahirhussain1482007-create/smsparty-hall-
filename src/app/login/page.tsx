@@ -13,7 +13,7 @@ export default async function LoginPage({ searchParams }: {
           <Image src="/logo.jpg" alt="SMS Party Hall" width={48} height={48} className="h-12 w-12 rounded-md border border-champagne object-cover" />
           <div>
             <p className="font-heading text-xl text-royal">SMS Party Hall</p>
-            <h1 className="text-lg font-semibold">Staff sign in</h1>
+            <h1 className="text-lg font-semibold">Portal Sign In</h1>
           </div>
         </div>
         <div className="my-4 h-px bg-champagne" />

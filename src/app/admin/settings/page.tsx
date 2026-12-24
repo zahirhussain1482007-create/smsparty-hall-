@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { requireStaff } from "@/lib/auth";
 import { Card, EmptyState, PageHeader, btn, inputCls, inr } from "@/components/ui";
-import { saveHall, savePackage, toggleHall, togglePackage, updateAppSettings, updateUserProfile } from "./actions";
+import { saveHall, savePackage, toggleHall, togglePackage, updateAppSettings, updateUserProfile, createUserAccount, removeUserAccount } from "./actions";
 
 export default async function SettingsPage() {
   const me = await requireStaff();
@@ -102,6 +102,20 @@ export default async function SettingsPage() {
         </Card>
 
         <Card title="Staff & User Access">
+          {me.role === "admin" && (
+            <form action={createUserAccount} className="mb-5 grid gap-2.5 rounded-lg border border-champagne/50 bg-ivory p-3.5 sm:grid-cols-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-plum sm:col-span-2">Create New Staff / Admin Account</p>
+              <input name="full_name" placeholder="Full name *" required className={inputCls} />
+              <input name="email" type="email" placeholder="Email *" required className={inputCls} />
+              <input name="password" type="password" minLength={6} placeholder="Password (min 6 chars) *" required className={inputCls} />
+              <select name="role" defaultValue="employee" className={inputCls}>
+                <option value="employee">Staff (Employee)</option>
+                <option value="admin">Admin</option>
+                <option value="vendor">Vendor</option>
+              </select>
+              <button className={`${btn.primary} sm:col-span-2`}>Create Active Account</button>
+            </form>
+          )}
           {profiles.data?.length ? (
             <ul className="divide-y divide-champagne/40">
               {profiles.data.map((u) => (
@@ -111,19 +125,26 @@ export default async function SettingsPage() {
                     <p className="text-xs capitalize text-muted">{u.role} · {u.is_active ? "Active" : "Inactive"}</p>
                   </div>
                   {me.role === "admin" && u.id !== me.id && (
-                    <form action={updateUserProfile} className="flex items-center gap-2">
-                      <input type="hidden" name="id" value={u.id} />
-                      <select name="role" defaultValue={u.role} className={`${inputCls} w-auto py-1 text-xs`}>
-                        <option value="employee">Employee</option>
-                        <option value="admin">Admin</option>
-                        <option value="vendor">Vendor</option>
-                      </select>
-                      <select name="is_active" defaultValue={String(u.is_active)} className={`${inputCls} w-auto py-1 text-xs`}>
-                        <option value="true">Active</option>
-                        <option value="false">Inactive</option>
-                      </select>
-                      <button className={`${btn.secondary} py-1 text-xs`}>Save</button>
-                    </form>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <form action={updateUserProfile} className="flex items-center gap-2">
+                        <input type="hidden" name="id" value={u.id} />
+                        <select name="role" defaultValue={u.role} className={`${inputCls} w-auto py-1 text-xs`}>
+                          <option value="employee">Employee</option>
+                          <option value="admin">Admin</option>
+                          <option value="vendor">Vendor</option>
+                        </select>
+                        <select name="is_active" defaultValue={String(u.is_active)} className={`${inputCls} w-auto py-1 text-xs`}>
+                          <option value="true">Active</option>
+                          <option value="false">Inactive</option>
+                        </select>
+                        <button className={`${btn.secondary} py-1 text-xs`}>Save</button>
+                      </form>
+                      <form action={removeUserAccount.bind(null, u.id)}>
+                        <button className="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger/20">
+                          Remove
+                        </button>
+                      </form>
+                    </div>
                   )}
                 </li>
               ))}
