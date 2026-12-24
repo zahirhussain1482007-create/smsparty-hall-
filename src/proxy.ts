@@ -1,34 +1,23 @@
-import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-// Refreshes the Supabase session and gates the authenticated areas.
-export async function proxy(request: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+// Fast local cookie gate (0ms); cryptographic auth + role checks run in Server Component layouts via requireAdmin/requireStaff.
+export function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const protectedArea = path.startsWith("/admin") || path.startsWith("/vendor") || path.startsWith("/staff");
-  if (!url || !key || !protectedArea) return NextResponse.next();
+  if (!protectedArea) return NextResponse.next();
 
-  let response = NextResponse.next({ request });
-  const supabase = createServerClient(url, key, {
-    cookies: {
-      getAll: () => request.cookies.getAll(),
-      setAll: (list) => {
-        list.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request });
-        list.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
-      },
-    },
-  });
-  const { data } = await supabase.auth.getUser();
+  const hasSessionCookie = request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token"));
 
-  if (protectedArea && !data.user) {
+  if (!hasSessionCookie) {
     const login = request.nextUrl.clone();
     login.pathname = "/login";
     login.searchParams.set("next", path);
     return NextResponse.redirect(login);
   }
-  return response;
+
+  return NextResponse.next();
 }
 
 export const config = {

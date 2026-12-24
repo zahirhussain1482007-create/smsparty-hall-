@@ -1,11 +1,12 @@
 import Link from "next/link";
 import Image from "next/image";
+import { createClient as createPublicClient } from "@supabase/supabase-js";
 import { MapPin, MessageCircle, Phone } from "lucide-react";
-import { createClient, supabaseConfigured } from "@/lib/supabase/server";
+import { supabaseConfigured } from "@/lib/supabase/server";
 import { PublicEnquiryForm } from "@/components/public-enquiry-form";
 import { btn } from "@/components/ui";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 const PHONE = process.env.NEXT_PUBLIC_HALL_PHONE;
 const WHATSAPP = process.env.NEXT_PUBLIC_HALL_WHATSAPP;
@@ -17,8 +18,11 @@ export default async function Home() {
   let packages: { id: string; name: string; description: string | null; base_price: number | null }[] = [];
   if (supabaseConfigured()) {
     try {
-      // Anonymous visitors can read only active halls/packages (see public_read policies).
-      const db = await createClient();
+      // Anonymous visitors can read only published halls/packages (see public_read policies).
+      const db = createPublicClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      );
       halls = (await db.from("halls").select("id, name, capacity, description").eq("is_active", true).is("deleted_at", null)).data ?? [];
       packages = (await db.from("packages").select("id, name, description, base_price").eq("is_active", true).is("deleted_at", null)).data ?? [];
     } catch { /* render without dynamic content */ }
