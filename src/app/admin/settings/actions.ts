@@ -2,10 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
-import { requireAdmin, requireStaff } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 
 export async function saveHall(formData: FormData) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
   const id = String(formData.get("id") ?? "");
   const name = String(formData.get("name") ?? "").trim();
@@ -23,7 +23,7 @@ export async function saveHall(formData: FormData) {
 }
 
 export async function toggleHall(id: string, isActive: boolean) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
   await supabase.from("halls").update({ is_active: !isActive }).eq("id", id);
   revalidatePath("/admin/settings");
@@ -31,7 +31,7 @@ export async function toggleHall(id: string, isActive: boolean) {
 }
 
 export async function savePackage(formData: FormData) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
   const name = String(formData.get("name") ?? "").trim();
   const basePrice = formData.get("base_price") ? Number(formData.get("base_price")) : null;
@@ -44,7 +44,7 @@ export async function savePackage(formData: FormData) {
 }
 
 export async function togglePackage(id: string, isActive: boolean) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
   await supabase.from("packages").update({ is_active: !isActive }).eq("id", id);
   revalidatePath("/admin/settings");
@@ -52,8 +52,7 @@ export async function togglePackage(id: string, isActive: boolean) {
 }
 
 export async function updateAppSettings(formData: FormData) {
-  const me = await requireStaff();
-  if (me.role !== "admin") return;
+  await requireAdmin();
   const supabase = await createClient();
   const hold_expiry_hours = Math.max(1, Number(formData.get("hold_expiry_hours")) || 48);
   const setup_buffer_minutes = Math.max(0, Number(formData.get("setup_buffer_minutes")) || 0);
@@ -68,8 +67,7 @@ export async function updateAppSettings(formData: FormData) {
 }
 
 export async function updateUserProfile(formData: FormData) {
-  const me = await requireStaff();
-  if (me.role !== "admin") return;
+  await requireAdmin();
   const supabase = await createClient();
   const id = String(formData.get("id") ?? "");
   const role = String(formData.get("role") ?? "employee");

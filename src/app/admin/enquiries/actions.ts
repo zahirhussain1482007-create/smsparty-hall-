@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/auth";
 import { enquirySchema, normalisePhone, statusSchema } from "@/lib/validation";
 
 export type FormState = {
@@ -13,6 +14,7 @@ export type FormState = {
 };
 
 export async function createEnquiry(_: FormState | undefined, formData: FormData): Promise<FormState> {
+  const me = await requireAdmin();
   const raw = Object.fromEntries(formData.entries()) as Record<string, string>;
   const values = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith("$")));
   const parsed = enquirySchema.safeParse(raw);
@@ -23,8 +25,7 @@ export async function createEnquiry(_: FormState | undefined, formData: FormData
   }
   const d = parsed.data;
   const supabase = await createClient();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) return { error: "Session expired. Please sign in again.", values };
+  const auth = { user: { id: me.id } };
 
   const phone = normalisePhone(d.phone);
   // choice: "" (not decided) | "new" | <customer uuid>
@@ -86,15 +87,14 @@ export async function createEnquiry(_: FormState | undefined, formData: FormData
 }
 
 export async function updateEnquiryStatus(enquiryId: string, customerId: string, status: string) {
+  const me = await requireAdmin();
   const parsed = statusSchema.safeParse(status);
   if (!parsed.success) return;
   const supabase = await createClient();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) return;
   const { error } = await supabase.from("enquiries").update({ status: parsed.data }).eq("id", enquiryId);
   if (error) return;
   await supabase.from("enquiry_notes").insert({
-    enquiry_id: enquiryId, customer_id: customerId, author_id: auth.user.id,
+    enquiry_id: enquiryId, customer_id: customerId, author_id: me.id,
     body: `Status changed to ${parsed.data.replace("_", " ")}`, kind: "status_change",
   });
   revalidatePath(`/admin/enquiries/${enquiryId}`);
@@ -102,17 +102,16 @@ export async function updateEnquiryStatus(enquiryId: string, customerId: string,
 }
 
 export async function addEnquiryNote(enquiryId: string, customerId: string, formData: FormData) {
+  const me = await requireAdmin();
   const body = String(formData.get("body") ?? "").trim().slice(0, 4000);
   const followUp = String(formData.get("next_follow_up") ?? "");
   if (!body && !followUp) return;
   const supabase = await createClient();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) return;
   if (followUp) {
     await supabase.from("enquiries").update({ next_follow_up_at: new Date(followUp).toISOString() }).eq("id", enquiryId);
   }
   await supabase.from("enquiry_notes").insert({
-    enquiry_id: enquiryId, customer_id: customerId, author_id: auth.user.id,
+    enquiry_id: enquiryId, customer_id: customerId, author_id: me.id,
     body: body || `Next follow-up scheduled for ${followUp.replace("T", " ")}`,
     kind: followUp ? "follow_up" : "note",
   });

@@ -222,7 +222,7 @@ export async function POST(req: Request) {
     .select("role, is_active, full_name")
     .eq("id", auth.user.id)
     .maybeSingle();
-  if (!profile?.is_active || !["admin", "employee"].includes(profile.role)) {
+  if (!profile?.is_active || profile.role !== "admin") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

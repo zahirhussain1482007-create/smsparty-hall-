@@ -3,14 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { requireStaff } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 
 export type BookingFormState = {
   error?: string;
 };
 
 export async function createBooking(_: BookingFormState | undefined, formData: FormData): Promise<BookingFormState> {
-  const me = await requireStaff();
+  const me = await requireAdmin();
   const supabase = await createClient();
 
   const customer_id = String(formData.get("customer_id") ?? "");
@@ -126,7 +126,7 @@ export async function createBooking(_: BookingFormState | undefined, formData: F
 }
 
 export async function updateBookingStatus(bookingId: string, status: string) {
-  await requireStaff();
+  await requireAdmin();
   if (!["provisional", "confirmed", "completed", "cancelled"].includes(status)) return;
   const supabase = await createClient();
   const { error } = await supabase.from("bookings").update({ status }).eq("id", bookingId);
@@ -140,7 +140,7 @@ export async function updateBookingStatus(bookingId: string, status: string) {
 }
 
 export async function createHold(formData: FormData) {
-  const me = await requireStaff();
+  const me = await requireAdmin();
   const supabase = await createClient();
   const hall_id = String(formData.get("hall_id") ?? "");
   const customer_id = String(formData.get("customer_id") ?? "") || null;
@@ -166,7 +166,7 @@ export async function createHold(formData: FormData) {
 }
 
 export async function releaseHold(holdId: string) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
   await supabase.from("booking_holds").update({ released_at: new Date().toISOString() }).eq("id", holdId);
   revalidatePath("/admin/calendar");

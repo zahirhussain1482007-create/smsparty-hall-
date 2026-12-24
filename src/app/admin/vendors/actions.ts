@@ -2,10 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { requireStaff } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 
 export async function createVendor(formData: FormData) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
 
   const name = String(formData.get("name") ?? "").trim();
@@ -40,14 +40,14 @@ export async function createVendor(formData: FormData) {
 }
 
 export async function toggleVendorActive(id: string, isActive: boolean) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
   await supabase.from("vendors").update({ is_active: !isActive }).eq("id", id);
   revalidatePath("/admin/vendors");
 }
 
 export async function createReferral(formData: FormData) {
-  const me = await requireStaff();
+  const me = await requireAdmin();
   const supabase = await createClient();
 
   const booking_id = String(formData.get("booking_id") ?? "");
@@ -97,7 +97,7 @@ export async function createReferral(formData: FormData) {
 }
 
 export async function updateCommission(formData: FormData) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
   const id = String(formData.get("id") ?? "");
   const deal_amount = formData.get("deal_amount") ? Number(formData.get("deal_amount")) : null;
@@ -124,7 +124,7 @@ export async function updateCommission(formData: FormData) {
 }
 
 export async function recordCommissionPayment(formData: FormData) {
-  const me = await requireStaff();
+  const me = await requireAdmin();
   const supabase = await createClient();
   const commission_id = String(formData.get("commission_id") ?? "");
   const amount = Number(formData.get("amount"));

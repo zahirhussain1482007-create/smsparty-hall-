@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { requireAdminApi } from "@/lib/auth";
 
 export async function POST(req: Request) {
+  const me = await requireAdminApi();
+  if (!me) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const supabase = await createClient();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { logId, decision } = (await req.json().catch(() => ({}))) as {
     logId?: string;
@@ -18,7 +19,7 @@ export async function POST(req: Request) {
     .from("ai_action_logs")
     .select("*")
     .eq("id", logId)
-    .eq("user_id", auth.user.id)
+    .eq("user_id", me.id)
     .eq("approval", "pending")
     .maybeSingle();
   if (!log) return NextResponse.json({ error: "Pending action not found" }, { status: 404 });
@@ -39,8 +40,8 @@ export async function POST(req: Request) {
         due_at: new Date(`${String(input.due_date)}T10:00:00`).toISOString(),
         priority: String(input.priority ?? "medium"),
         customer_id: input.customer_id ? String(input.customer_id) : null,
-        assigned_to: auth.user.id,
-        created_by: auth.user.id,
+        assigned_to: me.id,
+        created_by: me.id,
       })
       .select("id")
       .single();

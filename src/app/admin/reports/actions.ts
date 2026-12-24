@@ -2,11 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { requireStaff } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 
 export async function recordExpense(formData: FormData) {
-  const me = await requireStaff();
-  if (me.role !== "admin") return;
+  const me = await requireAdmin();
   const supabase = await createClient();
 
   const category = String(formData.get("category") ?? "").trim();

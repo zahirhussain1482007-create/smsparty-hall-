@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { requireAdmin, requireStaff } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 
 export async function recordPaymentAction(formData: FormData) {
-  await requireStaff();
+  await requireAdmin();
   const supabase = await createClient();
 
   const booking_id = String(formData.get("booking_id") ?? "");
