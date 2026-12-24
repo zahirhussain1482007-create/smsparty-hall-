@@ -71,16 +71,9 @@ export const ENQUIRY_SOURCES = [
 
 export const NAV = [
   { href: "/admin", label: "Dashboard", icon: "LayoutDashboard" },
-  { href: "/admin/enquiries", label: "Enquiries", icon: "MessageSquarePlus" },
-  { href: "/admin/customers", label: "Customers", icon: "Users" },
-  { href: "/admin/tasks", label: "Tasks & Reminders", icon: "ListChecks" },
   { href: "/admin/calendar", label: "Booking Calendar", icon: "CalendarDays" },
-  { href: "/admin/bookings", label: "Bookings", icon: "BookMarked" },
+  { href: "/admin/enquiries", label: "Enquiries", icon: "MessageSquarePlus" },
   { href: "/admin/payments", label: "Payments", icon: "IndianRupee" },
   { href: "/admin/vendors", label: "Vendors", icon: "Store" },
-  { href: "/admin/referrals", label: "Vendor Referrals", icon: "Handshake" },
-  { href: "/admin/commissions", label: "Commissions", icon: "Percent" },
-  { href: "/admin/reports", label: "Revenue & Reports", icon: "BarChart3" },
-  { href: "/admin/assistant", label: "AI Assistant", icon: "Sparkles" },
-  { href: "/admin/settings", label: "Settings", icon: "Settings" },
+  { href: "/admin/reports", label: "Reports", icon: "BarChart3" },
 ] as const;

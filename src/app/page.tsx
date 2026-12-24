@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { MapPin, MessageCircle, Phone } from "lucide-react";
 import { createClient, supabaseConfigured } from "@/lib/supabase/server";
 import { PublicEnquiryForm } from "@/components/public-enquiry-form";
@@ -31,7 +32,7 @@ export default async function Home() {
       <header className="sticky top-0 z-30 bg-royal text-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
           <Link href="/" className="flex items-center gap-3">
-            <img src="/logo.jpg" alt="SMS Party Hall" className="h-10 w-10 rounded-md border border-champagne/40 object-cover" />
+            <Image src="/logo.jpg" alt="SMS Party Hall" width={40} height={40} className="h-10 w-10 rounded-md border border-champagne/40 object-cover" />
             <span className="font-heading text-xl text-champagne">SMS Party Hall</span>
           </Link>
           <nav className="hidden gap-6 text-sm font-medium md:flex">
@@ -57,9 +58,11 @@ export default async function Home() {
             </div>
           </div>
           <div className="flex justify-center md:col-span-2">
-            <img
+            <Image
               src="/logo.jpg"
               alt="SMS Party Hall Crest"
+              width={288}
+              height={288}
               className="w-60 rounded-xl border border-champagne/50 object-cover md:w-72"
             />
           </div>

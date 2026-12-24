@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { Card, EmptyState, PageHeader, StatusBadge, btn, fmtDate, inputCls } from "@/components/ui";
+import { Card, EmptyState, PageHeader, StatusBadge, btn, fmtDate, inputCls, tableCls } from "@/components/ui";
 import { ENQUIRY_STATUSES, STATUS_LABEL, type EnquiryStatus } from "@/lib/constants";
 
 const PAGE = 20;
@@ -61,20 +61,20 @@ export default async function EnquiriesPage({ searchParams }: {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="bg-ivory text-xs uppercase tracking-wide text-muted">
+            <table className={`${tableCls.table} min-w-[820px]`}>
+              <thead className={tableCls.thead}>
                 <tr>
                   {["Customer", "Contact", "Event", "Event date", "Guests", "Assigned", "Enquired", "Next follow-up", "Status"].map((h) => (
-                    <th key={h} className="px-4 py-3 font-medium">{h}</th>
+                    <th key={h} className={tableCls.th}>{h}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-champagne/40">
+              <tbody className={tableCls.tbody}>
                 {data.map((e) => {
                   const c = e.customers as unknown as { full_name: string; phone: string };
                   const a = e.assigned as unknown as { full_name: string } | null;
                   return (
-                    <tr key={e.id} className="hover:bg-ivory/60">
+                    <tr key={e.id} className={tableCls.tr}>
                       <td className="px-4 py-3 font-medium">
                         <Link href={`/admin/enquiries/${e.id}`} className="text-royal hover:underline">{c.full_name}</Link>
                       </td>

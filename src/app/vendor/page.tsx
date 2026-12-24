@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import Image from "next/image";
 import { createClient } from "@/lib/supabase/server";
 import { signOut } from "@/app/login/actions";
 import { Card, EmptyState, btn, fmtDate, inputCls } from "@/components/ui";
@@ -30,7 +31,7 @@ export default async function VendorHome() {
       <header className="bg-royal text-white">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-4">
           <div className="flex items-center gap-3">
-            <img src="/logo.jpg" alt="SMS Party Hall" className="h-9 w-9 rounded-md border border-champagne/40 object-cover" />
+            <Image src="/logo.jpg" alt="SMS Party Hall" width={36} height={36} className="h-9 w-9 rounded-md border border-champagne/40 object-cover" />
             <div>
               <p className="font-heading text-lg text-champagne">SMS Party Hall — Vendor Portal</p>
               {vendor && <p className="text-xs text-white/75">{vendor.name} ({vendor.category.replace("_", " ")})</p>}

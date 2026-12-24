@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { Card, EmptyState, PageHeader, btn, inputCls, inr } from "@/components/ui";
+import { Card, EmptyState, PageHeader, btn, inputCls, inr, tableCls } from "@/components/ui";
 import { VENDOR_CATEGORIES } from "@/lib/constants";
 import { createVendor, toggleVendorActive } from "./actions";
 
@@ -66,17 +66,17 @@ export default async function VendorsPage() {
             <EmptyState title="No vendors yet" hint="Add decoration, photography, catering, or lighting partners on the left." />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
-                <thead className="bg-ivory text-xs uppercase tracking-wide text-muted">
+              <table className={`${tableCls.table} min-w-[640px]`}>
+                <thead className={tableCls.thead}>
                   <tr>
                     {["Vendor", "Category", "Contact", "Referrals", "Earned", "Pending", "Status"].map((h) => (
-                      <th key={h} className="px-4 py-3 font-medium">{h}</th>
+                      <th key={h} className={tableCls.th}>{h}</th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-champagne/40">
+                <tbody className={tableCls.tbody}>
                   {vendorsRes.data.map((v) => (
-                    <tr key={v.id} className="hover:bg-ivory/60">
+                    <tr key={v.id} className={tableCls.tr}>
                       <td className="px-4 py-3 font-medium">{v.name}</td>
                       <td className="px-4 py-3 capitalize">{v.category.replace("_", " ")}</td>
                       <td className="px-4 py-3 text-xs">

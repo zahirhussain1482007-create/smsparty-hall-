@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { btn, fmtDate, inr } from "@/components/ui";
@@ -41,7 +42,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
       <article className="rounded-lg border border-champagne bg-white p-8 print:border-0 print:p-0">
         <header className="flex flex-wrap items-start justify-between gap-4 border-b border-champagne pb-6">
           <div className="flex items-center gap-3">
-            <img src="/logo.jpg" alt="SMS Party Hall" className="h-14 w-14 rounded-md border border-champagne object-cover" />
+            <Image src="/logo.jpg" alt="SMS Party Hall" width={56} height={56} className="h-14 w-14 rounded-md border border-champagne object-cover" />
             <div>
               <p className="font-heading text-2xl font-semibold text-royal">SMS Party Hall</p>
               <p className="mt-1 text-xs uppercase tracking-wider text-muted">

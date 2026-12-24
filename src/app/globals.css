@@ -2,14 +2,15 @@
 
 /* SMS Party Hall official palette */
 @theme inline {
-  --color-royal: #3c1e4b;
-  --color-royal-700: #4d2a5f;
-  --color-royal-900: #2e1639;
+  --color-royal: #302039;
+  --color-royal-700: #50365f;
+  --color-royal-900: #24162c;
+  --color-lavender: #e9e2ed;
   --color-gold: #f6d63e;
   --color-gold-600: #e3c22a;
-  --color-champagne: #eed985;
-  --color-ivory: #f8f4ec;
-  --color-plum: #29212d;
+  --color-champagne: #d6b875;
+  --color-ivory: #f7f4ef;
+  --color-plum: #302039;
   --color-muted: #6b6270;
   --color-danger: #a8434a;
   --color-success: #3f7d5a;
@@ -18,8 +19,8 @@
 }
 
 :root {
-  --background: #f8f4ec;
-  --foreground: #29212d;
+  --background: #f7f4ef;
+  --foreground: #302039;
 }
 
 body {
@@ -44,3 +45,24 @@ h1, h2, h3, .font-heading {
 }
 
 :focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
+
+@keyframes gpay-pop {
+  0% { transform: scale(0.5); opacity: 0; }
+  70% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes gpay-ripple {
+  0% { transform: scale(0.8); opacity: 0.55; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+@keyframes gpay-tick {
+  0% { stroke-dashoffset: 48; }
+  100% { stroke-dashoffset: 0; }
+}
+.animate-gpay-pop { animation: gpay-pop 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.animate-gpay-ripple { animation: gpay-ripple 0.9s ease-out forwards; }
+.animate-gpay-tick {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: gpay-tick 0.36s 0.16s ease-out forwards;
+}

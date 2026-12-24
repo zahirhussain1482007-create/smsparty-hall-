@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { clsx } from "clsx";
 import { createClient } from "@/lib/supabase/server";
-import { Card, EmptyState, PageHeader, btn, fmtDate, inputCls, inr } from "@/components/ui";
+import { Card, EmptyState, PageHeader, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
 import { BOOKING_STATUSES, BOOKING_STYLE, type BookingStatus } from "@/lib/constants";
 
 export default async function BookingsPage({ searchParams }: {
@@ -53,21 +53,21 @@ export default async function BookingsPage({ searchParams }: {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="bg-ivory text-xs uppercase tracking-wide text-muted">
+            <table className={`${tableCls.table} min-w-[820px]`}>
+              <thead className={tableCls.thead}>
                 <tr>
                   {["Booking #", "Customer", "Hall", "Event", "Date & Time", "Agreed", "Received", "Pending", "Status"].map((h) => (
-                    <th key={h} className="px-4 py-3 font-medium">{h}</th>
+                    <th key={h} className={tableCls.th}>{h}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-champagne/40">
+              <tbody className={tableCls.tbody}>
                 {bookingsRes.data.map((b) => {
                   const c = b.customers as unknown as { full_name: string; phone: string } | null;
                   const h = b.halls as unknown as { name: string } | null;
                   const bal = balMap.get(b.id) ?? { net: 0, pending: Number(b.total_amount) };
                   return (
-                    <tr key={b.id} className="hover:bg-ivory/60">
+                    <tr key={b.id} className={tableCls.tr}>
                       <td className="px-4 py-3 font-medium">
                         <Link href={`/admin/bookings/${b.id}`} className="text-royal hover:underline">#{b.booking_no}</Link>
                       </td>

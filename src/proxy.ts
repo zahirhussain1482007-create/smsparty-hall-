@@ -6,7 +6,7 @@ export async function proxy(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const path = request.nextUrl.pathname;
-  const protectedArea = path.startsWith("/admin") || path.startsWith("/vendor");
+  const protectedArea = path.startsWith("/admin") || path.startsWith("/vendor") || path.startsWith("/staff");
   if (!url || !key || !protectedArea) return NextResponse.next();
 
   let response = NextResponse.next({ request });

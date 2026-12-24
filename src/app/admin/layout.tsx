@@ -1,9 +1,9 @@
-import { requireStaff } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/app-shell";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  const me = await requireStaff();
+  const me = await requireAdmin();
   const supabase = await createClient();
 
   const [notifRes, overdueRes] = await Promise.all([

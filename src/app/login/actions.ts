@@ -13,7 +13,21 @@ export async function signIn(_: { error?: string } | undefined, formData: FormDa
   if (error) return { error: "Invalid email or password." };
 
   const next = String(formData.get("next") ?? "");
-  redirect(next.startsWith("/admin") || next.startsWith("/vendor") ? next : "/admin");
+  if (next.startsWith("/admin") || next.startsWith("/vendor") || next.startsWith("/staff")) {
+    redirect(next);
+  }
+
+  const { data: authData } = await supabase.auth.getUser();
+  if (authData.user) {
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", authData.user.id)
+      .maybeSingle();
+    if (prof?.role === "vendor") redirect("/vendor");
+    if (prof?.role === "employee") redirect("/staff");
+  }
+  redirect("/admin");
 }
 
 export async function signOut() {
