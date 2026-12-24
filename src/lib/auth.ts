@@ -38,6 +38,6 @@ export const requireAdmin = cache(async (): Promise<Profile> => {
   if (!profile) redirect("/login");
   if (!profile.is_active) redirect("/login?error=inactive");
   if (profile.role === "vendor") redirect("/vendor");
-  if (profile.role !== "admin") redirect("/staff");
+  if (profile.role !== "admin") redirect("/login?next=/admin&error=admin_only");
   return profile;
 });

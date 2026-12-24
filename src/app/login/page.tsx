@@ -28,6 +28,16 @@ export default async function LoginPage({ searchParams }: {
                 Your account is awaiting activation by an administrator.
               </p>
             )}
+            {error === "admin_only" && (
+              <p className="mb-4 rounded-md bg-amber-100 p-3 text-xs font-medium text-amber-900">
+                Sign in with an Admin account to access the Admin Dashboard.
+              </p>
+            )}
+            {error === "staff_only" && (
+              <p className="mb-4 rounded-md bg-amber-100 p-3 text-xs font-medium text-amber-900">
+                Sign in with a Staff account to access the Staff Portal.
+              </p>
+            )}
             <LoginForm next={next} />
           </>
         )}

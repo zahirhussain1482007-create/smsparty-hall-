@@ -5,7 +5,8 @@ import { StaffShell } from "@/components/staff-shell";
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
   const me = await requireStaff();
-  if (me.role === "admin") redirect("/admin");
+  if (me.role !== "employee") redirect("/login?next=/staff&error=staff_only");
+
   const supabase = await createClient();
 
   const [overdueRes, balancesRes] = await Promise.all([
