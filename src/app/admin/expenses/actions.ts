@@ -769,3 +769,126 @@ export async function markSalaryPaid(formData: FormData): Promise<{ ok: boolean;
   revalidateAllExpenses();
   return { ok: true };
 }
+
+
+// ───────────────────────── Consolidated Function Expenses ─────────────────────────
+export type ConsolidatedExpenseItemInput = {
+  category_id: string;
+  category_name: string;
+  expense_type: "fixed" | "quantity";
+  team_id?: string | null;
+  team_name_snapshot?: string | null;
+  assigned_to_name?: string | null;
+  description?: string | null;
+  quantity?: number | null;
+  unit_name?: string | null;
+  unit_rate?: number | null;
+  amount: number;
+  payment_status: "paid" | "pending";
+  notes?: string | null;
+};
+
+export async function saveConsolidatedFunctionExpenses(payload: {
+  booking_id: string;
+  payment_date: string;
+  payment_mode: string;
+  statement_notes?: string;
+  items: ConsolidatedExpenseItemInput[];
+}): Promise<{ ok: boolean; error?: string }> {
+  const me = await requireAdmin();
+  const supabase = await createClient();
+
+  if (!payload.booking_id) {
+    return { ok: false, error: "Select a booking first." };
+  }
+
+  const { data: closure } = await supabase
+    .from("function_expense_closures")
+    .select("is_closed")
+    .eq("booking_id", payload.booking_id)
+    .maybeSingle();
+
+  if (closure?.is_closed) {
+    return { ok: false, error: "This function's expense statement is closed. Reopen it with a reason before editing." };
+  }
+
+  // Snapshot previous entries for audit trail
+  const { data: prevRows } = await supabase
+    .from("function_expenses")
+    .select("id, category_name, assigned_to_name, quantity, unit_rate, amount, payment_status")
+    .eq("booking_id", payload.booking_id)
+    .is("deleted_at", null);
+
+  const validItems = payload.items
+    .map((item) => {
+      const amt =
+        item.expense_type === "quantity" && (item.quantity ?? 0) > 0 && (item.unit_rate ?? 0) >= 0
+          ? Number(((item.quantity ?? 0) * (item.unit_rate ?? 0)).toFixed(2))
+          : Math.max(0, Number(item.amount) || 0);
+      return { ...item, amount: amt };
+    })
+    .filter((item) => item.amount > 0);
+
+  // Soft-delete previous line items for this booking so audit history is preserved, then insert consolidated snapshot
+  const nowIso = new Date().toISOString();
+  await supabase
+    .from("function_expenses")
+    .update({ deleted_at: nowIso, updated_at: nowIso })
+    .eq("booking_id", payload.booking_id)
+    .is("deleted_at", null);
+
+  if (validItems.length > 0) {
+    const insertRows = validItems.map((item) => ({
+      booking_id: payload.booking_id,
+      category_id: item.category_id || null,
+      team_id: item.team_id || null,
+      team_name_snapshot: item.team_name_snapshot || null,
+      category_name: item.category_name,
+      assigned_to_name: item.assigned_to_name?.trim() || null,
+      description: item.description?.trim() || null,
+      quantity: item.expense_type === "quantity" ? item.quantity ?? null : null,
+      unit_name: item.expense_type === "quantity" ? item.unit_name ?? null : null,
+      unit_rate: item.expense_type === "quantity" ? item.unit_rate ?? null : null,
+      amount: item.amount,
+      payment_mode: payload.payment_mode || "cash",
+      payment_date: payload.payment_date || nowIso.slice(0, 10),
+      payment_status: item.payment_status === "pending" ? "pending" : "paid",
+      notes: item.notes?.trim() || null,
+      recorded_by: me.id,
+    }));
+
+    const { error: insErr } = await supabase.from("function_expenses").insert(insertRows);
+    if (insErr) return { ok: false, error: insErr.message };
+  }
+
+  const totalAmount = validItems.reduce((s, i) => s + i.amount, 0);
+  const paidAmount = validItems.filter((i) => i.payment_status === "paid").reduce((s, i) => s + i.amount, 0);
+  const pendingAmount = Math.max(totalAmount - paidAmount, 0);
+
+  // Upsert consolidated statement summary (ignore error if migration 0008 not yet applied)
+  await supabase.from("function_expense_statements").upsert(
+    {
+      booking_id: payload.booking_id,
+      total_amount: totalAmount,
+      paid_amount: paidAmount,
+      pending_amount: pendingAmount,
+      notes: payload.statement_notes?.trim() || null,
+      updated_by: me.id,
+      updated_at: nowIso,
+    },
+    { onConflict: "booking_id" },
+  );
+
+  await logAudit(
+    supabase,
+    me.id,
+    "save_consolidated_function_expenses",
+    "function_expenses",
+    payload.booking_id,
+    prevRows ?? [],
+    validItems.map((i) => ({ category: i.category_name, amount: i.amount, status: i.payment_status })),
+  );
+
+  revalidateAllExpenses();
+  return { ok: true };
+}

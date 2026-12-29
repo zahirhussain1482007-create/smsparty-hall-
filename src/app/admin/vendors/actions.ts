@@ -220,3 +220,68 @@ export async function saveVendorAgreement(formData: FormData) {
   revalidatePath("/admin/vendors");
   revalidatePath("/admin");
 }
+
+
+export async function recordVendorTransaction(formData: FormData) {
+  const me = await requireAdmin();
+  const supabase = await createClient();
+
+  const agreement_id = String(formData.get("agreement_id") ?? "");
+  const vendor_id = String(formData.get("vendor_id") ?? "");
+  const kind = String(formData.get("kind") ?? "vendor_payment") === "commission_receipt" ? "commission_receipt" : "vendor_payment";
+  const amount = Math.max(0, Number(formData.get("amount")) || 0);
+  const payment_date = String(formData.get("payment_date") ?? "") || new Date().toISOString().slice(0, 10);
+  const payment_mode = String(formData.get("payment_mode") ?? "upi");
+  const transaction_reference = String(formData.get("transaction_reference") ?? "").trim() || null;
+  const notes = String(formData.get("notes") ?? "").trim() || null;
+
+  if (!agreement_id || !vendor_id || amount <= 0) return;
+
+  const { data: ag } = await supabase
+    .from("vendor_agreements")
+    .select("booking_id, agreed_vendor_amount, commission_amount, vendor_paid_amount, commission_received_amount")
+    .eq("id", agreement_id)
+    .maybeSingle();
+
+  if (!ag) return;
+
+  await supabase.from("vendor_payment_transactions").insert({
+    agreement_id,
+    vendor_id,
+    booking_id: ag.booking_id,
+    kind,
+    amount,
+    payment_date,
+    payment_mode,
+    transaction_reference,
+    notes,
+    recorded_by: me.id,
+  });
+
+  if (ag) {
+    if (kind === "vendor_payment") {
+      const nextPaid = Number(ag.vendor_paid_amount || 0) + amount;
+      const nextStatus = nextPaid >= Number(ag.agreed_vendor_amount || 0) && Number(ag.agreed_vendor_amount || 0) > 0
+        ? "paid"
+        : "partially_paid";
+      await supabase
+        .from("vendor_agreements")
+        .update({ vendor_paid_amount: nextPaid, payment_status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("id", agreement_id);
+    } else {
+      const nextCommRec = Number(ag.commission_received_amount || 0) + amount;
+      const nextCommStatus = nextCommRec >= Number(ag.commission_amount || 0) && Number(ag.commission_amount || 0) > 0
+        ? "received"
+        : "partially_received";
+      await supabase
+        .from("vendor_agreements")
+        .update({ commission_received_amount: nextCommRec, commission_status: nextCommStatus, updated_at: new Date().toISOString() })
+        .eq("id", agreement_id);
+    }
+  }
+
+  revalidatePath("/admin/vendors");
+  revalidatePath(`/admin/vendors/${vendor_id}`);
+  revalidatePath("/admin/reports");
+  revalidatePath("/admin");
+}

@@ -33,29 +33,24 @@ export default async function VendorsPage({ searchParams }: {
     ? agreements.filter((a) => a.vendor_id === selectedVendorId)
     : agreements;
 
-  const totalVendorAmount = visibleAgreements.reduce((s, a) => s + Number(a.agreed_vendor_amount), 0);
-  const totalCommission = visibleAgreements.reduce((s, a) => s + Number(a.commission_amount), 0);
-  const vendorAmountPaid = visibleAgreements.reduce((s, a) => s + Number(a.vendor_paid_amount), 0);
-  const netPayableTotal = visibleAgreements.reduce((s, a) => s + Number(a.net_vendor_payable), 0);
-  const vendorAmountPending = Math.max(netPayableTotal - vendorAmountPaid, 0);
-  const commissionReceived = visibleAgreements.reduce((s, a) => s + Number(a.commission_received_amount), 0);
-  const commissionPending = Math.max(totalCommission - commissionReceived, 0);
+  const totalAgreedAmount = visibleAgreements.reduce((s, a) => s + Number(a.agreed_vendor_amount), 0);
+  const totalCommissionAmount = visibleAgreements.reduce((s, a) => s + Number(a.commission_amount), 0);
+  const totalAmountPaid = visibleAgreements.reduce((s, a) => s + Number(a.vendor_paid_amount), 0);
+  const totalCommissionReceived = visibleAgreements.reduce((s, a) => s + Number(a.commission_received_amount), 0);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Vendors & Financial Management"
-        subtitle="Register vendors once, then manage per-booking agreed amounts, net vendor payable, and commissions separately from customer revenue."
+        subtitle="Register vendors once, click any vendor for their individual profile, and manage agreed amounts, commissions, and payment history."
       />
 
-      {/* Vendor Financial Overview */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-        <Metric label="Total Vendor Amount" value={inr(totalVendorAmount)} />
-        <Metric label="Total Commission" value={inr(totalCommission)} />
-        <Metric label="Vendor Amount Paid" value={inr(vendorAmountPaid)} />
-        <Metric label="Vendor Pending" value={inr(vendorAmountPending)} />
-        <Metric label="Commission Received" value={inr(commissionReceived)} />
-        <Metric label="Commission Pending" value={inr(commissionPending)} />
+      {/* Vendor Financial Overview (No Net Payable) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Metric label="Total Agreed Amount" value={inr(totalAgreedAmount)} />
+        <Metric label="Total Commission Amount" value={inr(totalCommissionAmount)} />
+        <Metric label="Total Amount Paid" value={inr(totalAmountPaid)} />
+        <Metric label="Total Commission Received" value={inr(totalCommissionReceived)} />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -94,7 +89,11 @@ export default async function VendorsPage({ searchParams }: {
                 <tbody className={tableCls.tbody}>
                   {vendors.map((v) => (
                     <tr key={v.id} className={tableCls.tr}>
-                      <td className={`${tableCls.td} font-medium text-plum`}>{v.name}</td>
+                      <td className={`${tableCls.td} font-medium text-plum`}>
+                        <Link href={`/admin/vendors/${v.id}`} className="text-royal underline hover:text-plum">
+                          {v.name}
+                        </Link>
+                      </td>
                       <td className={`${tableCls.td} capitalize`}>{v.category.replace("_", " ")}</td>
                       <td className={`${tableCls.td} text-xs`}>
                         {v.contact_person || "—"}
@@ -102,10 +101,10 @@ export default async function VendorsPage({ searchParams }: {
                       </td>
                       <td className={tableCls.td}>
                         <Link
-                          href={selectedVendorId === v.id ? "/admin/vendors" : `/admin/vendors?vendor=${v.id}`}
+                          href={`/admin/vendors/${v.id}`}
                           className="text-xs font-semibold text-royal hover:underline"
                         >
-                          {selectedVendorId === v.id ? "Showing (Reset)" : "View Financials"}
+                          Open Profile
                         </Link>
                       </td>
                       <td className={tableCls.td}>
@@ -175,7 +174,6 @@ export default async function VendorsPage({ searchParams }: {
                     <div className="flex gap-4 text-xs">
                       <span>Agreed: <b className="money">{inr(Number(a.agreed_vendor_amount))}</b></span>
                       <span>Commission: <b className="money text-royal">{inr(Number(a.commission_amount))}</b></span>
-                      <span>Net Vendor Payable: <b className="money text-emerald-800">{inr(Number(a.net_vendor_payable))}</b></span>
                     </div>
                   </div>
 

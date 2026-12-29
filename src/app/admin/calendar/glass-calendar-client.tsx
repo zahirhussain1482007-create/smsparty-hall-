@@ -27,6 +27,7 @@ export type GlassBookingItem = {
   pending_balance: number;
   payment_status: "Pending" | "Fully Paid" | "Overpaid";
   vendors: string[];
+  vendor_links?: { id: string; name: string }[];
 };
 
 const TIME_SLOTS = [
@@ -579,8 +580,23 @@ export function GlassCalendarClient({
               </div>
 
               <div className="rounded-xl border border-champagne/50 bg-white p-4 text-sm">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted">Additional Services & Vendors</p>
-                {selectedBooking.vendors.length ? (
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted">Additional Services &amp; Vendors</p>
+                {selectedBooking.vendor_links?.length ? (
+                  <ul className="mt-2 space-y-1">
+                    {selectedBooking.vendor_links.map((v) => (
+                      <li key={v.id} className="text-sm font-medium text-plum">
+                        •{" "}
+                        {isStaffPortal ? (
+                          <span>{v.name}</span>
+                        ) : (
+                          <Link href={`/admin/vendors/${v.id}`} className="text-royal underline hover:text-plum">
+                            {v.name}
+                          </Link>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : selectedBooking.vendors.length ? (
                   <ul className="mt-2 space-y-1">
                     {selectedBooking.vendors.map((v) => (
                       <li key={v} className="text-sm font-medium text-plum">• {v}</li>
@@ -726,6 +742,62 @@ export function GlassCalendarClient({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Booking Calendar Table with Vendor Column */}
+      {!isStaffPortal && bookings.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-champagne/60 bg-white/95 shadow-sm">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-champagne/40 px-5 py-3.5">
+            <div>
+              <h2 className="font-heading text-base font-semibold text-plum">Confirmed Bookings &amp; Assigned Vendors</h2>
+              <p className="text-xs text-muted">Click a vendor name to open their individual financial profile and booking history.</p>
+            </div>
+          </header>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] text-left text-sm">
+              <thead className="bg-[#302039] text-xs uppercase tracking-wider text-white">
+                <tr>
+                  <th className="px-4 py-3">Booking ID</th>
+                  <th className="px-4 py-3">Customer</th>
+                  <th className="px-4 py-3">Event</th>
+                  <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3">Vendor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-champagne/30">
+                {bookings.slice(0, 30).map((b) => (
+                  <tr key={b.id} className="hover:bg-ivory/60">
+                    <td className="px-4 py-3 font-semibold text-plum">
+                      <Link href={`/admin/bookings/${b.id}`} className="underline hover:text-royal">
+                        SMS{String(b.booking_no).padStart(3, "0")}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-plum">{b.customer_name}</td>
+                    <td className="px-4 py-3 text-plum">{b.event_category}</td>
+                    <td className="px-4 py-3 text-muted">{fmtDate(b.start_at)}</td>
+                    <td className="px-4 py-3">
+                      {b.vendor_links?.length ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {b.vendor_links.map((v) => (
+                            <Link
+                              key={v.id}
+                              href={`/admin/vendors/${v.id}`}
+                              className="rounded-full bg-lavender px-2.5 py-0.5 text-xs font-medium text-plum ring-1 ring-champagne/50 hover:bg-champagne/40"
+                            >
+                              {v.name}
+                            </Link>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </div>
   );

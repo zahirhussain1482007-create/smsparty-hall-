@@ -27,7 +27,7 @@ export default async function AdminCalendarPage() {
         .in("status", ["confirmed", "completed"]),
       supabase.from("payments").select("booking_id, txn_no, kind, amount").order("txn_no", { ascending: true }),
       supabase.from("booking_balances").select("booking_id, net_received, pending_balance"),
-      supabase.from("vendor_assignments").select("booking_id, vendors(name)"),
+      supabase.from("vendor_assignments").select("booking_id, vendors(id, name)"),
     ]);
 
   const halls = hallsRes.data ?? [];
@@ -76,11 +76,11 @@ export default async function AdminCalendarPage() {
     ]),
   );
 
-  const vendorMap = new Map<string, string[]>();
+  const vendorMap = new Map<string, { id: string; name: string }[]>();
   (assignRes.data ?? []).forEach((a) => {
-    const name = (a.vendors as unknown as { name: string } | null)?.name;
-    if (!name) return;
-    vendorMap.set(a.booking_id, [...(vendorMap.get(a.booking_id) ?? []), name]);
+    const v = a.vendors as unknown as { id: string; name: string } | null;
+    if (!v?.name) return;
+    vendorMap.set(a.booking_id, [...(vendorMap.get(a.booking_id) ?? []), { id: v.id, name: v.name }]);
   });
 
   const items: GlassBookingItem[] = (bookingsRes.data ?? []).map((b) => {
@@ -91,6 +91,7 @@ export default async function AdminCalendarPage() {
     const payment_status: GlassBookingItem["payment_status"] =
       pending_balance > 0 ? "Pending" : pending_balance === 0 ? "Fully Paid" : "Overpaid";
     const firstTxn = firstTxnByBooking.get(b.id);
+    const vList = vendorMap.get(b.id) ?? [];
 
     return {
       id: b.id,
@@ -109,7 +110,8 @@ export default async function AdminCalendarPage() {
       total_paid,
       pending_balance,
       payment_status,
-      vendors: vendorMap.get(b.id) ?? [],
+      vendors: vList.map((v) => v.name),
+      vendor_links: vList,
     };
   });
 

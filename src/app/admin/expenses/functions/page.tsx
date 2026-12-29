@@ -25,7 +25,12 @@ export default async function FunctionExpensesPage({ searchParams }: {
       .is("deleted_at", null)
       .in("scope", ["function", "both"])
       .order("name"),
-    supabase.from("expense_teams").select("id, name, team_head, category_id").eq("is_active", true).is("deleted_at", null).order("name"),
+    supabase
+      .from("expense_teams")
+      .select("id, name, team_head, category_id, expense_team_members(name, role_label, phone)")
+      .eq("is_active", true)
+      .is("deleted_at", null)
+      .order("name"),
     supabase
       .from("function_expenses")
       .select("booking_id, amount, payment_status")
@@ -122,6 +127,7 @@ export default async function FunctionExpensesPage({ searchParams }: {
   }
 
   const selectedStats = selectedBooking ? expByBooking.get(selectedBooking.id) ?? { total: 0, pending: 0, count: 0 } : { total: 0, pending: 0, count: 0 };
+  const selectedPaid = Math.max(selectedStats.total - selectedStats.pending, 0);
 
   return (
     <div className="space-y-6">
@@ -234,13 +240,13 @@ export default async function FunctionExpensesPage({ searchParams }: {
                 </div>
               )}
 
-              {/* Event Expense Summary */}
+              {/* Event Expense Summary (No Operating Cost / Operating Surplus) */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <Metric label="Total Booking Amount" value={inr(Number(selectedBooking.total_amount))} />
                 <Metric label="Customer Received" value={inr(received)} />
-                <Metric label="Total Function Expenses" value={inr(selectedStats.total)} hint={`${selectedStats.count} entries`} />
-                <Metric label="Pending Function Expenses" value={inr(selectedStats.pending)} />
-                <Metric label="Operating Surplus" value={inr(received - selectedStats.total)} hint="Received − Expenses" />
+                <Metric label="Total Function Expenses" value={inr(selectedStats.total)} hint={`${selectedStats.count} categories`} />
+                <Metric label="Expenses Paid" value={inr(selectedPaid)} />
+                <Metric label="Expenses Pending" value={inr(selectedStats.pending)} />
               </div>
 
               <FunctionExpensesClient
@@ -267,6 +273,7 @@ export default async function FunctionExpensesPage({ searchParams }: {
                   name: t.name,
                   team_head: t.team_head ?? null,
                   category_id: t.category_id ?? null,
+                  members: ((t.expense_team_members ?? []) as { name: string; role_label: string | null; phone: string | null }[]),
                 }))}
                 closure={closure}
                 financials={{ received, pendingBalance, vendorCosts }}

@@ -24,7 +24,7 @@ export default async function ExpenseDashboardPage({ searchParams }: {
   const [fnRes, moRes, salRes, catsRes, bookingsRes] = await Promise.all([
     supabase
       .from("function_expenses")
-      .select("*, bookings(booking_no, customers(full_name))")
+      .select("*, bookings(booking_no, start_at, customers(full_name))")
       .is("deleted_at", null)
       .order("payment_date", { ascending: false }),
     supabase
@@ -43,10 +43,12 @@ export default async function ExpenseDashboardPage({ searchParams }: {
   ]);
 
   const fnAll = (fnRes.data ?? []).filter((e) => {
-    if (sp.from && e.payment_date < sp.from) return false;
-    if (sp.to && e.payment_date > sp.to) return false;
-    if (sp.month && Number(e.payment_date.slice(5, 7)) !== Number(sp.month)) return false;
-    if (sp.year && Number(e.payment_date.slice(0, 4)) !== Number(sp.year)) return false;
+    const b = e.bookings as unknown as { start_at?: string | null } | null;
+    const fnDate = b?.start_at ? b.start_at.slice(0, 10) : e.payment_date;
+    if (sp.from && fnDate < sp.from) return false;
+    if (sp.to && fnDate > sp.to) return false;
+    if (sp.month && Number(fnDate.slice(5, 7)) !== Number(sp.month)) return false;
+    if (sp.year && Number(fnDate.slice(0, 4)) !== Number(sp.year)) return false;
     if (sp.category && e.category_name !== sp.category) return false;
     if (sp.status && e.payment_status !== sp.status) return false;
     if (sp.booking && e.booking_id !== sp.booking) return false;
@@ -79,10 +81,9 @@ export default async function ExpenseDashboardPage({ searchParams }: {
   });
 
   const totalFunction = fnAll.reduce((s, e) => s + Number(e.amount), 0);
-  const totalMonthly =
-    moAll.reduce((s, e) => s + Number(e.amount), 0) +
-    salAll.reduce((s, e) => s + Number(e.amount), 0);
-  const totalExpenses = totalFunction + totalMonthly;
+  const totalSalaries = salAll.reduce((s, e) => s + Number(e.amount), 0);
+  const totalOtherMonthly = moAll.reduce((s, e) => s + Number(e.amount), 0);
+  const totalExpenses = totalFunction + totalSalaries + totalOtherMonthly;
 
   const paidExpenses =
     fnAll.filter((e) => e.payment_status === "paid").reduce((s, e) => s + Number(e.amount), 0) +
@@ -93,10 +94,11 @@ export default async function ExpenseDashboardPage({ searchParams }: {
     moAll.filter((e) => e.payment_status === "pending").reduce((s, e) => s + Number(e.amount), 0) +
     salAll.filter((e) => e.payment_status === "pending").reduce((s, e) => s + Number(e.amount), 0);
 
-  // Trend by YYYY-MM
+  // Trend by YYYY-MM (Function expenses use function date)
   const monthMap = new Map<string, number>();
   fnAll.forEach((e) => {
-    const k = e.payment_date.slice(0, 7);
+    const b = e.bookings as unknown as { start_at?: string | null } | null;
+    const k = (b?.start_at ? b.start_at.slice(0, 7) : e.payment_date.slice(0, 7));
     monthMap.set(k, (monthMap.get(k) ?? 0) + Number(e.amount));
   });
   moAll.forEach((e) => {
@@ -249,13 +251,14 @@ export default async function ExpenseDashboardPage({ searchParams }: {
         )}
       </form>
 
-      {/* 5 Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Metric label="Total Function Expenses" value={inr(totalFunction)} />
-        <Metric label="Total Monthly Expenses" value={inr(totalMonthly)} />
-        <Metric label="Total Expenses" value={inr(totalExpenses)} />
-        <Metric label="Paid Expenses" value={inr(paidExpenses)} />
-        <Metric label="Pending Expenses" value={inr(pendingExpenses)} />
+      {/* 6 Summary Cards */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+        <Metric label="Function Expenses" value={inr(totalFunction)} />
+        <Metric label="Total Salaries" value={inr(totalSalaries)} />
+        <Metric label="Other Monthly" value={inr(totalOtherMonthly)} />
+        <Metric label="Total Monthly Expenses" value={inr(totalExpenses)} />
+        <Metric label="Expenses Paid" value={inr(paidExpenses)} />
+        <Metric label="Expenses Pending" value={inr(pendingExpenses)} />
       </div>
 
       {/* Charts */}

@@ -5,6 +5,7 @@ import { Card, Metric, PageHeader, btn, inputCls, inr } from "@/components/ui";
 import { MonthlyRevenueChart, type MonthlyMetricPoint } from "@/components/monthly-revenue-chart";
 import { ConsolidatedPaymentsTable } from "@/components/consolidated-payments-table";
 import { buildConsolidatedPayments } from "@/lib/payments";
+import { ProfitReportsClient, type EventProfitRow, type ProfitPeriodRow, type VendorReportRow } from "./profit-reports-client";
 
 export default async function ReportsPage({ searchParams }: {
   searchParams: Promise<{ month?: string; year?: string; from?: string; to?: string }>;
@@ -27,7 +28,7 @@ export default async function ReportsPage({ searchParams }: {
 
   let bq = supabase
     .from("bookings")
-    .select("id, booking_no, start_at, total_amount, status, customers(full_name)")
+    .select("id, booking_no, event_category, start_at, total_amount, status, customers(full_name)")
     .is("deleted_at", null)
     .in("status", ["confirmed", "completed"]);
   if (from) bq = bq.gte("start_at", `${from}T00:00:00`);
@@ -46,16 +47,22 @@ export default async function ReportsPage({ searchParams }: {
   if (from) pq = pq.gte("txn_date", from);
   if (to) pq = pq.lte("txn_date", to);
 
-  const [bookingsRes, balancesRes, paymentsRes, commRes, commPayRes] = await Promise.all([
+  const [bookingsRes, balancesRes, paymentsRes, commRes, commPayRes, fnExpRes, salRes, moExpRes, vendorAgRes, vendorsRes] = await Promise.all([
     bq,
-    supabase.from("booking_balances").select("booking_id, pending_balance"),
+    supabase.from("booking_balances").select("booking_id, net_received, pending_balance"),
     pq,
     supabase.from("vendor_commissions").select("id, expected_amount, status").neq("status", "cancelled"),
     supabase.from("vendor_commission_payments").select("amount, received_on"),
+    supabase.from("function_expenses").select("booking_id, category_name, amount, payment_status, payment_date, bookings(start_at)").is("deleted_at", null),
+    supabase.from("employee_salary_records").select("month, year, amount, payment_status, payment_date, due_date"),
+    supabase.from("monthly_expenses").select("category_name, month, year, amount, payment_status, payment_date").is("deleted_at", null),
+    supabase.from("vendor_agreements").select("vendor_id, booking_id, agreed_vendor_amount, commission_amount, vendor_paid_amount, commission_received_amount, created_at"),
+    supabase.from("vendors").select("id, name, category").is("deleted_at", null).order("name"),
   ]);
 
   const bookings = bookingsRes.data ?? [];
   const balMap = new Map((balancesRes.data ?? []).map((b) => [b.booking_id, Number(b.pending_balance)]));
+  const netRecMap = new Map((balancesRes.data ?? []).map((b) => [b.booking_id, Number(b.net_received ?? 0)]));
 
   const confirmedBookingValue = bookings.reduce((s, b) => s + Number(b.total_amount), 0);
   const totalOutstanding = bookings.reduce((s, b) => s + Math.max(balMap.get(b.id) ?? Number(b.total_amount), 0), 0);
@@ -65,6 +72,168 @@ export default async function ReportsPage({ searchParams }: {
     (s, p) => s + (p.kind === "refund" ? -Number(p.amount) : Number(p.amount)),
     0,
   );
+
+  // Filter expenses & vendor agreements by active date range
+  const fnExpenses = (fnExpRes.data ?? []).filter((e) => {
+    const b = e.bookings as unknown as { start_at?: string | null } | null;
+    const d = b?.start_at ? b.start_at.slice(0, 10) : e.payment_date;
+    return (!from || d >= from) && (!to || d <= to);
+  });
+  const salExpenses = (salRes.data ?? []).filter((s) => {
+    const d = s.payment_date || s.due_date || `${s.year}-${String(s.month).padStart(2, "0")}-05`;
+    return (!from || d >= from) && (!to || d <= to);
+  });
+  const moExpenses = (moExpRes.data ?? []).filter((m) => {
+    const d = m.payment_date || `${m.year}-${String(m.month).padStart(2, "0")}-01`;
+    return (!from || d >= from) && (!to || d <= to);
+  });
+  const vAgreements = (vendorAgRes.data ?? []).filter((a) => {
+    const d = (a.created_at ?? "").slice(0, 10);
+    return (!from || d >= from) && (!to || d <= to);
+  });
+
+  const functionExpensesIncurred = fnExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const functionExpensesPaid = fnExpenses.filter((e) => e.payment_status === "paid").reduce((s, e) => s + Number(e.amount || 0), 0);
+  const salaryExpensesIncurred = salExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const salaryExpensesPaid = salExpenses.filter((e) => e.payment_status === "paid").reduce((s, e) => s + Number(e.amount || 0), 0);
+  const otherMonthlyIncurred = moExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const otherMonthlyPaid = moExpenses.filter((e) => e.payment_status === "paid").reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  const vendorAgreedTotal = vAgreements.reduce((s, a) => s + Number(a.agreed_vendor_amount || 0), 0);
+  const vendorPaidTotal = vAgreements.reduce((s, a) => s + Number(a.vendor_paid_amount || 0), 0);
+  const vendorCommissionEarned = vAgreements.reduce((s, a) => s + Number(a.commission_amount || 0), 0);
+  const vendorCommissionReceived = vAgreements.reduce((s, a) => s + Number(a.commission_received_amount || 0), 0);
+
+  const netCashPosition =
+    totalPaymentsCollected +
+    vendorCommissionReceived -
+    functionExpensesPaid -
+    salaryExpensesPaid -
+    otherMonthlyPaid -
+    vendorPaidTotal;
+
+  const accrualOperatingResult =
+    confirmedBookingValue +
+    vendorCommissionEarned -
+    functionExpensesIncurred -
+    salaryExpensesIncurred -
+    otherMonthlyIncurred -
+    vendorAgreedTotal;
+
+  // Build Daily / Monthly / Yearly Profit rows
+  const makeBucketMap = () => new Map<string, ProfitPeriodRow>();
+  const addPeriod = (map: Map<string, ProfitPeriodRow>, key: string, label: string, patch: Partial<ProfitPeriodRow>) => {
+    const cur = map.get(key) ?? {
+      key,
+      label,
+      revenueCollected: 0,
+      bookingValue: 0,
+      functionExpenses: 0,
+      salaryExpenses: 0,
+      otherExpenses: 0,
+      vendorPaid: 0,
+      commissionReceived: 0,
+      netCashPosition: 0,
+    };
+    cur.revenueCollected += patch.revenueCollected ?? 0;
+    cur.bookingValue += patch.bookingValue ?? 0;
+    cur.functionExpenses += patch.functionExpenses ?? 0;
+    cur.salaryExpenses += patch.salaryExpenses ?? 0;
+    cur.otherExpenses += patch.otherExpenses ?? 0;
+    cur.vendorPaid += patch.vendorPaid ?? 0;
+    cur.commissionReceived += patch.commissionReceived ?? 0;
+    cur.netCashPosition =
+      cur.revenueCollected +
+      cur.commissionReceived -
+      cur.functionExpenses -
+      cur.salaryExpenses -
+      cur.otherExpenses -
+      cur.vendorPaid;
+    map.set(key, cur);
+  };
+
+  const dailyMap = makeBucketMap();
+  const monthlyMap = makeBucketMap();
+  const yearlyMap = makeBucketMap();
+
+  const pushAll = (dateStr: string, patch: Partial<ProfitPeriodRow>) => {
+    if (!dateStr || dateStr.length < 10) return;
+    const dKey = dateStr.slice(0, 10);
+    const mKey = dateStr.slice(0, 7);
+    const yKey = dateStr.slice(0, 4);
+    addPeriod(dailyMap, dKey, dKey, patch);
+    addPeriod(monthlyMap, mKey, new Date(`${mKey}-01`).toLocaleDateString("en-IN", { month: "short", year: "numeric" }), patch);
+    addPeriod(yearlyMap, yKey, yKey, patch);
+  };
+
+  payments.forEach((p) => pushAll(p.txn_date, { revenueCollected: p.kind === "refund" ? -Number(p.amount) : Number(p.amount) }));
+  bookings.forEach((b) => pushAll(b.start_at.slice(0, 10), { bookingValue: Number(b.total_amount) }));
+  fnExpenses.forEach((e) => {
+    const b = e.bookings as unknown as { start_at?: string | null } | null;
+    pushAll(b?.start_at ? b.start_at.slice(0, 10) : e.payment_date, { functionExpenses: Number(e.amount || 0) });
+  });
+  salExpenses.forEach((s) => pushAll(s.payment_date || s.due_date || `${s.year}-${String(s.month).padStart(2, "0")}-05`, { salaryExpenses: Number(s.amount || 0) }));
+  moExpenses.forEach((m) => pushAll(m.payment_date || `${m.year}-${String(m.month).padStart(2, "0")}-01`, { otherExpenses: Number(m.amount || 0) }));
+  vAgreements.forEach((a) => pushAll((a.created_at ?? "").slice(0, 10), { vendorPaid: Number(a.vendor_paid_amount || 0), commissionReceived: Number(a.commission_received_amount || 0) }));
+
+  const dailyRows = Array.from(dailyMap.values()).sort((a, b) => b.key.localeCompare(a.key)).slice(0, 31);
+  const monthlyRows = Array.from(monthlyMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+  const yearlyRows = Array.from(yearlyMap.values()).sort((a, b) => b.key.localeCompare(a.key));
+
+  // Event-wise Profit rows
+  const fnByBooking = new Map<string, number>();
+  fnExpenses.forEach((e) => fnByBooking.set(e.booking_id, (fnByBooking.get(e.booking_id) ?? 0) + Number(e.amount || 0)));
+  const vAgreedByBooking = new Map<string, number>();
+  const vCommByBooking = new Map<string, number>();
+  vAgreements.forEach((a) => {
+    vAgreedByBooking.set(a.booking_id, (vAgreedByBooking.get(a.booking_id) ?? 0) + Number(a.agreed_vendor_amount || 0));
+    vCommByBooking.set(a.booking_id, (vCommByBooking.get(a.booking_id) ?? 0) + Number(a.commission_amount || 0));
+  });
+
+  const eventRows: EventProfitRow[] = bookings.map((b) => {
+    const collected = netRecMap.get(b.id) ?? 0;
+    const fnExp = fnByBooking.get(b.id) ?? 0;
+    const vAgreed = vAgreedByBooking.get(b.id) ?? 0;
+    const vComm = vCommByBooking.get(b.id) ?? 0;
+    return {
+      bookingId: b.id,
+      bookingNo: b.booking_no,
+      customer: (b.customers as unknown as { full_name: string } | null)?.full_name ?? "—",
+      event: (b as unknown as { event_category?: string }).event_category ?? "Event",
+      date: b.start_at,
+      bookingValue: Number(b.total_amount),
+      collected,
+      functionExpenses: fnExp,
+      vendorAgreed: vAgreed,
+      commissionEarned: vComm,
+      netCash: collected + vComm - fnExp - vAgreed,
+    };
+  });
+
+  // Expense Category Breakdowns
+  const fnCatMap = new Map<string, number>();
+  fnExpenses.forEach((e) => fnCatMap.set(e.category_name, (fnCatMap.get(e.category_name) ?? 0) + Number(e.amount || 0)));
+  const fnCategoryBreakdown = Array.from(fnCatMap.entries()).sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label, value }));
+
+  const moCatMap = new Map<string, number>();
+  if (salaryExpensesIncurred > 0) moCatMap.set("Employee Salaries", salaryExpensesIncurred);
+  moExpenses.forEach((m) => moCatMap.set(m.category_name, (moCatMap.get(m.category_name) ?? 0) + Number(m.amount || 0)));
+  const monthlyCategoryBreakdown = Array.from(moCatMap.entries()).sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label, value }));
+
+  // Vendor Report rows (NO Net Payable)
+  const vendorRows: VendorReportRow[] = (vendorsRes.data ?? []).map((v) => {
+    const ags = vAgreements.filter((a) => a.vendor_id === v.id);
+    return {
+      id: v.id,
+      name: v.name,
+      category: v.category,
+      bookingsCount: ags.length,
+      totalAgreed: ags.reduce((s, a) => s + Number(a.agreed_vendor_amount || 0), 0),
+      totalCommission: ags.reduce((s, a) => s + Number(a.commission_amount || 0), 0),
+      totalPaid: ags.reduce((s, a) => s + Number(a.vendor_paid_amount || 0), 0),
+      commissionReceived: ags.reduce((s, a) => s + Number(a.commission_received_amount || 0), 0),
+    };
+  });
 
   const totalVendorCommission = (commRes.data ?? []).reduce((s, c) => s + Number(c.expected_amount ?? 0), 0);
   const filteredCommPays = (commPayRes.data ?? []).filter(
@@ -184,8 +353,36 @@ export default async function ReportsPage({ searchParams }: {
         <MonthlyRevenueChart data={trendData} />
       </Card>
 
-      {/* Section B: Consolidated Full Payment History */}
-      <Card title="B. Full Payment History (Consolidated per Booking)">
+      {/* Section B: Profit Reporting (Revenue, Expenses, Vendors & Cash/Accrual Profit) */}
+      <ProfitReportsClient
+        summary={{
+          confirmedBookingValue,
+          customerReceived: totalPaymentsCollected,
+          outstandingBalance: totalOutstanding,
+          functionExpensesIncurred,
+          functionExpensesPaid,
+          salaryExpensesIncurred,
+          salaryExpensesPaid,
+          otherMonthlyIncurred,
+          otherMonthlyPaid,
+          vendorAgreedTotal,
+          vendorPaidTotal,
+          vendorCommissionEarned,
+          vendorCommissionReceived,
+          netCashPosition,
+          accrualOperatingResult,
+        }}
+        dailyRows={dailyRows}
+        monthlyRows={monthlyRows}
+        yearlyRows={yearlyRows}
+        eventRows={eventRows}
+        fnCategoryBreakdown={fnCategoryBreakdown}
+        monthlyCategoryBreakdown={monthlyCategoryBreakdown}
+        vendorRows={vendorRows}
+      />
+
+      {/* Section C: Consolidated Full Payment History */}
+      <Card title="Full Payment History (Consolidated per Booking)">
         <ConsolidatedPaymentsTable rows={consolidatedRows} showControls />
       </Card>
     </div>
