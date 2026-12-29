@@ -452,62 +452,96 @@ export function BookingDrawer({
             )}
 
             <div className="space-y-2.5">
-              {selectedFloorIds.map((fid, idx) => {
-                const floorObj = floors.find((f) => f.id === fid);
-                const avail = isFloorAvailable(fid, session);
-                return (
-                  <div key={`${fid}-${idx}`} className="rounded-lg border border-champagne/70 bg-white p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold uppercase text-royal">Selected Floor {idx + 1}</span>
-                      <div className="flex items-center gap-2">
-                        <span className={clsx("rounded-full px-2 py-0.5 text-[10px] font-semibold", avail ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700")}>
-                          {avail ? "Available" : "Booked"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeFloorEntry(fid)}
-                          aria-label="Remove floor"
-                          className="rounded p-1 text-danger hover:bg-danger/10"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
+              {(() => {
+                const coupled = floors.filter(isFirstOrSecondFloor);
+                const coupledIds = coupled.map((f) => f.id);
+                const coupledRate = coupled.reduce((s, f) => s + Number(f.base_rate), 0);
+                const primaryCoupledId = coupled[0]?.id ?? "";
 
-                    <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                      <select
-                        value={fid}
-                        onChange={(e) => {
-                          const newId = e.target.value;
-                          setSelectedFloorIds((prev) =>
-                            expandCoupledFloorIds(
-                              prev.map((item, i) => (i === idx ? newId : item)),
-                              floors,
-                            ),
-                          );
-                        }}
-                        className={`${inputCls} py-1.5 text-xs sm:col-span-2`}
-                      >
-                        {floors.map((f) => {
-                          const takenElsewhere = selectedFloorIds.some((other, i) => i !== idx && other === f.id);
-                          const booked = !isFloorAvailable(f.id, session);
-                          return (
-                            <option key={f.id} value={f.id} disabled={takenElsewhere || booked}>
-                              {f.name}{isFirstOrSecondFloor(f) ? " (Booked with 1st & 2nd)" : ""} — {inr(f.base_rate)}{booked ? " (Booked)" : takenElsewhere ? " (Selected)" : ""}
-                            </option>
-                          );
-                        })}
-                      </select>
-                      <div className="flex items-center justify-between rounded-lg border border-champagne/50 bg-ivory px-3 py-1.5 text-xs">
-                        <span className="text-muted capitalize">{session}</span>
-                        <span className="money font-bold text-plum">
-                          {inr((floorObj?.base_rate ?? 0) * totals.sessionMultiplier)}
-                        </span>
+                const menuOptions = floors.reduce<
+                  { key: string; label: string; ids: string[]; baseRate: number }[]
+                >((acc, f) => {
+                  if (isFirstOrSecondFloor(f)) {
+                    if (f.id === primaryCoupledId) {
+                      acc.push({
+                        key: primaryCoupledId,
+                        label: "1st & 2nd Floor",
+                        ids: coupledIds,
+                        baseRate: coupledRate,
+                      });
+                    }
+                    return acc;
+                  }
+                  acc.push({ key: f.id, label: f.name, ids: [f.id], baseRate: Number(f.base_rate) });
+                  return acc;
+                }, []);
+
+                // Show ONE card for 1st & 2nd Floor instead of two separate cards
+                const displayKeys = selectedFloorIds.filter((fid) => {
+                  const fObj = floors.find((f) => f.id === fid);
+                  if (fObj && isFirstOrSecondFloor(fObj)) {
+                    return fid === primaryCoupledId;
+                  }
+                  return true;
+                });
+
+                return displayKeys.map((fid, idx) => {
+                  const opt = menuOptions.find((m) => m.key === fid);
+                  const avail = opt ? opt.ids.every((id) => isFloorAvailable(id, session)) : isFloorAvailable(fid, session);
+                  return (
+                    <div key={`${fid}-${idx}`} className="rounded-lg border border-champagne/70 bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold uppercase text-royal">Selected Floor {idx + 1}</span>
+                        <div className="flex items-center gap-2">
+                          <span className={clsx("rounded-full px-2 py-0.5 text-[10px] font-semibold", avail ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700")}>
+                            {avail ? "Available" : "Booked"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeFloorEntry(fid)}
+                            aria-label="Remove floor"
+                            className="rounded p-1 text-danger hover:bg-danger/10"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                        <select
+                          value={fid}
+                          onChange={(e) => {
+                            const newKey = e.target.value;
+                            const oldOpt = menuOptions.find((m) => m.key === fid);
+                            const newOpt = menuOptions.find((m) => m.key === newKey);
+                            setSelectedFloorIds((prev) => {
+                              const withoutOld = prev.filter((id) => !(oldOpt?.ids ?? [fid]).includes(id));
+                              return expandCoupledFloorIds([...withoutOld, ...(newOpt?.ids ?? [newKey])], floors);
+                            });
+                          }}
+                          className={`${inputCls} py-1.5 text-xs sm:col-span-2`}
+                        >
+                          {menuOptions.map((m) => {
+                            const takenElsewhere = m.key !== fid && m.ids.some((id) => selectedFloorIds.includes(id));
+                            const booked = m.ids.some((id) => !isFloorAvailable(id, session));
+                            return (
+                              <option key={m.key} value={m.key} disabled={takenElsewhere || booked}>
+                                {m.label} — {inr(m.baseRate)}{booked ? " (Booked)" : takenElsewhere ? " (Selected)" : ""}
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <div className="flex items-center justify-between rounded-lg border border-champagne/50 bg-ivory px-3 py-1.5 text-xs">
+                          <span className="text-muted capitalize">{session}</span>
+                          <span className="money font-bold text-plum">
+                            {inr((opt?.baseRate ?? 0) * totals.sessionMultiplier)}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                });
+              })()}
             </div>
 
             {selectedFloorIds.length < floors.length && (
@@ -517,7 +551,7 @@ export function BookingDrawer({
               </button>
             )}
             <p className="text-[11px] text-muted">
-              Note: First Floor &amp; Second Floor are coupled and always booked together for ₹22,000 total (₹11,000 each). Booking all floors grants 2 complimentary rooms.
+              Note: 1st &amp; 2nd Floor is a combined ₹22,000 menu. Booking all floors grants 2 complimentary rooms.
             </p>
           </fieldset>
 
