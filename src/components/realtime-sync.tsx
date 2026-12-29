@@ -28,6 +28,9 @@ export function RealtimeSync() {
       .on("postgres_changes", { event: "*", schema: "public", table: "enquiries" }, triggerRefresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "booking_holds" }, triggerRefresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "vendor_commissions" }, triggerRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "vendor_assignments" }, triggerRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "vendor_referrals" }, triggerRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "vendors" }, triggerRefresh)
       .subscribe();
 
     return () => {

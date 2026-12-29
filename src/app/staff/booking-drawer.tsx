@@ -7,11 +7,14 @@ import { clsx } from "clsx";
 import { EVENT_TYPES, PAYMENT_MODES } from "@/lib/constants";
 import { btn, inputCls, inr } from "@/components/ui";
 import {
+  areAllFloorsBooked,
   calculateBookingTotals,
   DEFAULT_FLOORS,
   DEFAULT_ROOM_PRICING,
   derivePaymentStatus,
+  expandCoupledFloorIds,
   getComplimentaryRooms,
+  isFirstOrSecondFloor,
   type BookingSession,
   type FloorConfig,
   type RoomPricingConfig,
@@ -145,8 +148,11 @@ export function BookingDrawer({
   const morningFreeCount = floors.filter((f) => !bookedMorningIds.has(f.id)).length;
   const eveningFreeCount = floors.filter((f) => !bookedEveningIds.has(f.id)).length;
 
-  // 6. Complimentary Rooms
-  const complimentaryCount = getComplimentaryRooms(eventType, roomPricing.two_room_event_types);
+  // 6. Complimentary Rooms (2 if all floors booked OR eligible event like Reception/Marriage/Engagement)
+  const allFloorsSelected = areAllFloorsBooked(selectedFloorIds, floors);
+  const complimentaryCount = selectedFloorIds.length > 0
+    ? getComplimentaryRooms(eventType, roomPricing.two_room_event_types, allFloorsSelected)
+    : 0;
 
   // Additional Room totals
   const acCount = extraRooms.filter((r) => r.type === "ac").reduce((s, r) => s + r.qty, 0);
@@ -175,14 +181,35 @@ export function BookingDrawer({
   if (!open) return null;
 
   function addFloorEntry() {
-    if (selectedFloorIds.length >= 3) return;
-    const nextAvailable = floors.find((f) => !selectedFloorIds.includes(f.id) && isFloorAvailable(f.id, session));
+    if (selectedFloorIds.length >= floors.length) return;
+    const nextAvailable = floors.find((f) => {
+      if (selectedFloorIds.includes(f.id) || !isFloorAvailable(f.id, session)) return false;
+      if (isFirstOrSecondFloor(f)) {
+        const coupled = floors.filter(isFirstOrSecondFloor);
+        return coupled.every((cf) => isFloorAvailable(cf.id, session));
+      }
+      return true;
+    });
     if (!nextAvailable) {
       setError(`No more available floors for the ${session} session on ${eventDate}.`);
       return;
     }
     setError(null);
-    setSelectedFloorIds((prev) => [...prev, nextAvailable.id]);
+    setSelectedFloorIds((prev) => expandCoupledFloorIds([...prev, nextAvailable.id], floors));
+  }
+
+  function removeFloorEntry(fid: string) {
+    const target = floors.find((f) => f.id === fid);
+    setSelectedFloorIds((prev) => {
+      const next = target && isFirstOrSecondFloor(target)
+        ? prev.filter((id) => {
+            const obj = floors.find((f) => f.id === id);
+            return !obj || !isFirstOrSecondFloor(obj);
+          })
+        : prev.filter((id) => id !== fid);
+      if (next.length === 0) setExtraRooms([]);
+      return next;
+    });
   }
 
   function addExtraRoomRow() {
@@ -438,7 +465,7 @@ export function BookingDrawer({
                         </span>
                         <button
                           type="button"
-                          onClick={() => setSelectedFloorIds((prev) => prev.filter((_, i) => i !== idx))}
+                          onClick={() => removeFloorEntry(fid)}
                           aria-label="Remove floor"
                           className="rounded p-1 text-danger hover:bg-danger/10"
                         >
@@ -452,7 +479,12 @@ export function BookingDrawer({
                         value={fid}
                         onChange={(e) => {
                           const newId = e.target.value;
-                          setSelectedFloorIds((prev) => prev.map((item, i) => (i === idx ? newId : item)));
+                          setSelectedFloorIds((prev) =>
+                            expandCoupledFloorIds(
+                              prev.map((item, i) => (i === idx ? newId : item)),
+                              floors,
+                            ),
+                          );
                         }}
                         className={`${inputCls} py-1.5 text-xs sm:col-span-2`}
                       >
@@ -461,7 +493,7 @@ export function BookingDrawer({
                           const booked = !isFloorAvailable(f.id, session);
                           return (
                             <option key={f.id} value={f.id} disabled={takenElsewhere || booked}>
-                              {f.name} — {inr(f.base_rate)}{booked ? " (Booked)" : takenElsewhere ? " (Selected)" : ""}
+                              {f.name}{isFirstOrSecondFloor(f) ? " (Booked with 1st & 2nd)" : ""} — {inr(f.base_rate)}{booked ? " (Booked)" : takenElsewhere ? " (Selected)" : ""}
                             </option>
                           );
                         })}
@@ -478,94 +510,114 @@ export function BookingDrawer({
               })}
             </div>
 
-            {selectedFloorIds.length < 3 && (
+            {selectedFloorIds.length < floors.length && (
               <button type="button" onClick={addFloorEntry} className={btn.secondary}>
                 <Plus className="h-4 w-4" />
                 {selectedFloorIds.length === 0 ? "Add Floor" : "Add Another Floor"}
               </button>
             )}
+            <p className="text-[11px] text-muted">
+              Note: First Floor &amp; Second Floor are coupled and always booked together. Booking all floors grants 2 complimentary rooms.
+            </p>
           </fieldset>
 
-          {/* 6. Complimentary Room Allocation */}
+          {/* 6. Complimentary Room Allocation (Locked until at least 1 floor is selected) */}
           <fieldset className="space-y-2.5 rounded-xl border border-champagne/60 bg-ivory/40 p-4">
             <legend className="px-1 font-heading text-sm font-semibold uppercase tracking-wide text-royal">
               5. Complimentary Room Allocation
             </legend>
-            <p className="text-xs text-muted">
-              Event Type: <b className="text-plum">{eventType}</b> → Complimentary Rooms: <b className="text-royal">{complimentaryCount}</b>
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {Array.from({ length: complimentaryCount }, (_, i) => (
-                <div key={i} className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs">
-                  <span className="font-medium text-emerald-900">Room {i + 1} – Complimentary</span>
-                  <span className="money font-bold text-emerald-800">₹0</span>
+            {selectedFloorIds.length === 0 ? (
+              <p className="rounded-lg border border-champagne/60 bg-white px-3 py-2 text-xs text-muted">
+                Select at least one floor above to unlock Room Allocation.
+              </p>
+            ) : (
+              <>
+                <p className="text-xs text-muted">
+                  Event Type: <b className="text-plum">{eventType}</b>
+                  {allFloorsSelected && " · All Floors Booked"} → Complimentary Rooms: <b className="text-royal">{complimentaryCount}</b>
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {Array.from({ length: complimentaryCount }, (_, i) => (
+                    <div key={i} className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs">
+                      <span className="font-medium text-emerald-900">Room {i + 1} – Complimentary</span>
+                      <span className="money font-bold text-emerald-800">₹0</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            )}
           </fieldset>
 
-          {/* 7. Additional Room Management */}
+          {/* 7. Additional Room Management (Locked until at least 1 floor is selected) */}
           <fieldset className="space-y-3 rounded-xl border border-champagne/60 bg-ivory/40 p-4">
             <legend className="px-1 font-heading text-sm font-semibold uppercase tracking-wide text-royal">
               6. Additional Room Management
             </legend>
-            {extraRooms.map((row) => {
-              const rate = row.type === "ac" ? roomPricing.ac_room_price : roomPricing.non_ac_room_price;
-              return (
-                <div key={row.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-champagne/60 bg-white p-2.5 text-xs">
-                  <select
-                    value={row.type}
-                    onChange={(e) =>
-                      setExtraRooms((prev) =>
-                        prev.map((r) => (r.id === row.id ? { ...r, type: e.target.value as "ac" | "non_ac" } : r)),
-                      )
-                    }
-                    className={`${inputCls} w-auto py-1 text-xs`}
-                  >
-                    <option value="ac">AC Room ({inr(roomPricing.ac_room_price)}/room)</option>
-                    <option value="non_ac">Non-AC Room ({inr(roomPricing.non_ac_room_price)}/room)</option>
-                  </select>
+            {selectedFloorIds.length === 0 ? (
+              <p className="text-xs text-muted">
+                Select at least one floor first before adding extra AC / Non-AC rooms.
+              </p>
+            ) : (
+              <>
+                {extraRooms.map((row) => {
+                  const rate = row.type === "ac" ? roomPricing.ac_room_price : roomPricing.non_ac_room_price;
+                  return (
+                    <div key={row.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-champagne/60 bg-white p-2.5 text-xs">
+                      <select
+                        value={row.type}
+                        onChange={(e) =>
+                          setExtraRooms((prev) =>
+                            prev.map((r) => (r.id === row.id ? { ...r, type: e.target.value as "ac" | "non_ac" } : r)),
+                          )
+                        }
+                        className={`${inputCls} w-auto py-1 text-xs`}
+                      >
+                        <option value="ac">AC Room ({inr(roomPricing.ac_room_price)}/room)</option>
+                        <option value="non_ac">Non-AC Room ({inr(roomPricing.non_ac_room_price)}/room)</option>
+                      </select>
 
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExtraRooms((prev) =>
-                          prev.map((r) => (r.id === row.id ? { ...r, qty: Math.max(1, r.qty - 1) } : r)),
-                        )
-                      }
-                      className="rounded border border-champagne p-1 hover:bg-ivory"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="w-6 text-center font-semibold">{row.qty}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExtraRooms((prev) =>
-                          prev.map((r) => (r.id === row.id ? { ...r, qty: r.qty + 1 } : r)),
-                        )
-                      }
-                      className="rounded border border-champagne p-1 hover:bg-ivory"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExtraRooms((prev) =>
+                              prev.map((r) => (r.id === row.id ? { ...r, qty: Math.max(1, r.qty - 1) } : r)),
+                            )
+                          }
+                          className="rounded border border-champagne p-1 hover:bg-ivory"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="w-6 text-center font-semibold">{row.qty}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExtraRooms((prev) =>
+                              prev.map((r) => (r.id === row.id ? { ...r, qty: r.qty + 1 } : r)),
+                            )
+                          }
+                          className="rounded border border-champagne p-1 hover:bg-ivory"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
 
-                  <span className="money ml-auto font-bold text-plum">{inr(row.qty * rate)}</span>
-                  <button
-                    type="button"
-                    onClick={() => setExtraRooms((prev) => prev.filter((r) => r.id !== row.id))}
-                    className="rounded p-1 text-danger hover:bg-danger/10"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              );
-            })}
-            <button type="button" onClick={addExtraRoomRow} className={btn.secondary}>
-              <Plus className="h-4 w-4" />Add Extra Room
-            </button>
+                      <span className="money ml-auto font-bold text-plum">{inr(row.qty * rate)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setExtraRooms((prev) => prev.filter((r) => r.id !== row.id))}
+                        className="rounded p-1 text-danger hover:bg-danger/10"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+                <button type="button" onClick={addExtraRoomRow} className={btn.secondary}>
+                  <Plus className="h-4 w-4" />Add Extra Room
+                </button>
+              </>
+            )}
           </fieldset>
 
           {/* 8. Vendor Services (Registered Vendors Only, No Financial Negotiation Here) */}

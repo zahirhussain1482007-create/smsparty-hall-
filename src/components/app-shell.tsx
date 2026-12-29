@@ -88,7 +88,11 @@ export function AppShell({
               height={36}
               className="h-9 w-9 shrink-0 rounded-lg border border-champagne/40 object-cover"
             />
-            {!collapsed && <span className="truncate font-heading text-base text-champagne">S.M.S Party Hall</span>}
+            {!collapsed && (
+              <span className="truncate font-heading text-base font-bold tracking-wide !text-[#D6B875]">
+                S.M.S Party Hall
+              </span>
+            )}
           </Link>
           <button
             onClick={() => setCollapsed((c) => !c)}
@@ -178,7 +182,18 @@ export function AppShell({
           <div className="fixed inset-0 bg-plum/50 backdrop-blur-xs" onClick={() => setMobileNavOpen(false)} />
           <aside className="relative z-10 flex w-64 flex-col bg-[#302039] text-white">
             <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
-              <span className="font-heading text-base text-champagne">S.M.S Party Hall</span>
+              <div className="flex items-center gap-2.5">
+                <Image
+                  src="/logo.jpg"
+                  alt="S.M.S Party Hall"
+                  width={34}
+                  height={34}
+                  className="h-8 w-8 shrink-0 rounded-lg border border-champagne/40 object-cover"
+                />
+                <span className="font-heading text-base font-bold tracking-wide !text-[#D6B875]">
+                  S.M.S Party Hall
+                </span>
+              </div>
               <button onClick={() => setMobileNavOpen(false)} className="rounded p-1 text-white/80">
                 <X className="h-5 w-5" />
               </button>

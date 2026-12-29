@@ -57,6 +57,7 @@ export function MonthlyExpensesClient({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [activeTab, setActiveTab] = useState<"all" | "other">("all");
   const [filterMonth, setFilterMonth] = useState<string>(selectedMonth ? String(selectedMonth) : "all");
   const [filterYear, setFilterYear] = useState<string>(selectedYear ? String(selectedYear) : "all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
@@ -67,8 +68,8 @@ export function MonthlyExpensesClient({
   const [deleteTarget, setDeleteTarget] = useState<MonthlyExpenseRow | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [selectedCatId, setSelectedCatId] = useState<string>(categories[0]?.id ?? "");
-  const [selectedCatName, setSelectedCatName] = useState<string>(categories[0]?.name ?? "");
+  const [selectedCatId, setSelectedCatId] = useState<string>(categories[0]?.id ?? "__other__");
+  const [selectedCatName, setSelectedCatName] = useState<string>(categories[0]?.name ?? "Other Expenses");
 
   const isUtilityCategory = useMemo(
     () => /electricity|utility|water|gas|bill/i.test(selectedCatName),
@@ -78,6 +79,7 @@ export function MonthlyExpensesClient({
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return initialRows.filter((r) => {
+      if (activeTab === "other" && !/other/i.test(r.category_name)) return false;
       if (filterMonth !== "all" && r.month !== Number(filterMonth)) return false;
       if (filterYear !== "all" && r.year !== Number(filterYear)) return false;
       if (filterStatus !== "all" && r.payment_status !== filterStatus) return false;
@@ -87,7 +89,7 @@ export function MonthlyExpensesClient({
       }
       return true;
     });
-  }, [initialRows, filterMonth, filterYear, filterStatus, search]);
+  }, [initialRows, activeTab, filterMonth, filterYear, filterStatus, search]);
 
   const metrics = useMemo(() => {
     let total = 0;
@@ -113,33 +115,42 @@ export function MonthlyExpensesClient({
     return Array.from(ys).sort((a, b) => b - a);
   }, [initialRows]);
 
-  function openAddModal() {
+  function openAddModal(forceOther = false) {
     setEditing(null);
     setErrorMsg(null);
-    const firstCat = categories[0];
-    setSelectedCatId(firstCat?.id ?? "");
-    setSelectedCatName(firstCat?.name ?? "");
+    if (forceOther || activeTab === "other") {
+      setSelectedCatId("__other__");
+      setSelectedCatName("Other Expenses");
+    } else {
+      const firstCat = categories[0];
+      setSelectedCatId(firstCat?.id ?? "__other__");
+      setSelectedCatName(firstCat?.name ?? "Other Expenses");
+    }
     setModalOpen(true);
   }
 
   function openEditModal(row: MonthlyExpenseRow) {
     setEditing(row);
     setErrorMsg(null);
-    setSelectedCatId(row.category_id ?? "");
+    setSelectedCatId(row.category_id ?? "__other__");
     setSelectedCatName(row.category_name);
     setModalOpen(true);
   }
 
   function handleCategoryChange(catId: string) {
     setSelectedCatId(catId);
+    if (catId === "__other__") {
+      setSelectedCatName("Other Expenses");
+      return;
+    }
     const found = categories.find((c) => c.id === catId);
-    setSelectedCatName(found?.name ?? "");
+    setSelectedCatName(found?.name ?? "Other Expenses");
   }
 
   function handleSubmit(formData: FormData) {
     setErrorMsg(null);
     if (editing) formData.set("id", editing.id);
-    formData.set("category_id", selectedCatId);
+    formData.set("category_id", selectedCatId === "__other__" ? "" : selectedCatId);
     formData.set("category_name", selectedCatName);
 
     startTransition(async () => {
@@ -178,6 +189,24 @@ export function MonthlyExpensesClient({
         <Metric label="Total Utility Expenses" value={inr(metrics.utilities)} hint="Electricity & bills" />
         <Metric label="Total Paid" value={inr(metrics.paid)} hint="Settled entries" />
         <Metric label="Total Pending" value={inr(metrics.pending)} hint="Awaiting payment" />
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("all")}
+          className={activeTab === "all" ? btn.royal : btn.secondary}
+        >
+          All Monthly Expenses
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("other")}
+          className={activeTab === "other" ? btn.royal : btn.secondary}
+        >
+          Other Expenses
+        </button>
       </div>
 
       {/* Filters & Add Action */}
@@ -238,10 +267,16 @@ export function MonthlyExpensesClient({
             </div>
           </div>
 
-          <button type="button" onClick={openAddModal} className={btn.primary}>
-            <Plus className="h-4 w-4" />
-            Add Monthly Expense
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => openAddModal(true)} className={btn.secondary}>
+              <Plus className="h-4 w-4" />
+              Add Other Expense
+            </button>
+            <button type="button" onClick={() => openAddModal(false)} className={btn.primary}>
+              <Plus className="h-4 w-4" />
+              Add Monthly Expense
+            </button>
+          </div>
         </div>
       </Card>
 
@@ -377,12 +412,14 @@ export function MonthlyExpensesClient({
                     className={inputCls}
                     required
                   >
-                    {categories.length === 0 && <option value="">No categories configured</option>}
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
                     ))}
+                    {!categories.some((c) => /other/i.test(c.name)) && (
+                      <option value="__other__">Other Expenses</option>
+                    )}
                   </select>
                 </div>
 

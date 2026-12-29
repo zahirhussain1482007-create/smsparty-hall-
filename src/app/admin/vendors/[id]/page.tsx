@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, Metric, PageHeader, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
+import { SubmitButton } from "@/components/submit-button";
 import { PAYMENT_MODES, VENDOR_CATEGORIES } from "@/lib/constants";
 import {
   deleteOrDeactivateVendor,
@@ -14,6 +15,29 @@ import {
 
 export const dynamic = "force-dynamic";
 
+type BookingInfo = {
+  id: string;
+  booking_no: number;
+  event_category: string;
+  start_at: string;
+  status: string;
+  halls: { name: string } | null;
+  customers: { id: string; full_name: string; phone: string; email: string | null } | null;
+};
+
+type UnifiedVendorBooking = {
+  agreement_id: string | null;
+  booking_id: string;
+  agreed_vendor_amount: number;
+  commission_amount: number;
+  vendor_paid_amount: number;
+  commission_received_amount: number;
+  payment_status: string;
+  commission_status: string;
+  updated_at: string | null;
+  booking: BookingInfo | null;
+};
+
 export default async function VendorDetailPage({
   params,
 }: {
@@ -23,42 +47,16 @@ export default async function VendorDetailPage({
   const { id } = await params;
   const supabase = await createClient();
 
-  const [vendorRes, assignRes] = await Promise.all([
+  const [vendorRes, assignRes, refRes, agreementsRes, txnsRes, auditRes] = await Promise.all([
     supabase.from("vendors").select("*").eq("id", id).is("deleted_at", null).maybeSingle(),
     supabase
       .from("vendor_assignments")
-      .select("booking_id, bookings(customer_id)")
+      .select("booking_id, bookings(id, booking_no, event_category, start_at, status, halls(name), customers(id, full_name, phone, email))")
       .eq("vendor_id", id),
-  ]);
-
-  const vendor = vendorRes.data;
-  if (!vendor) notFound();
-
-  // Auto-ensure every assigned booking has a vendor_agreements entry
-  const assignedList = assignRes.data ?? [];
-  if (assignedList.length > 0) {
-    const { data: existingAgs } = await supabase
-      .from("vendor_agreements")
-      .select("booking_id")
-      .eq("vendor_id", id);
-    const existingSet = new Set((existingAgs ?? []).map((e) => e.booking_id));
-    const missing = assignedList.filter((a) => !existingSet.has(a.booking_id));
-    for (const m of missing) {
-      const cid = (m.bookings as unknown as { customer_id: string } | null)?.customer_id;
-      if (!cid) continue;
-      await supabase.from("vendor_agreements").upsert(
-        {
-          vendor_id: id,
-          booking_id: m.booking_id,
-          customer_id: cid,
-          service_category: vendor.category,
-        },
-        { onConflict: "vendor_id,booking_id", ignoreDuplicates: true },
-      );
-    }
-  }
-
-  const [agreementsRes, txnsRes, auditRes] = await Promise.all([
+    supabase
+      .from("vendor_referrals")
+      .select("booking_id, bookings(id, booking_no, event_category, start_at, status, halls(name), customers(id, full_name, phone, email)), vendor_commissions(deal_amount, expected_amount, status)")
+      .eq("vendor_id", id),
     supabase
       .from("vendor_agreements")
       .select("*, bookings(id, booking_no, event_category, start_at, status, halls(name), customers(id, full_name, phone, email))")
@@ -78,10 +76,76 @@ export default async function VendorDetailPage({
       .limit(30),
   ]);
 
-  const agreements = agreementsRes.data ?? [];
+  const vendor = vendorRes.data;
+  if (!vendor) notFound();
+
+  const agreements = agreementsRes.error ? [] : (agreementsRes.data ?? []);
   const txns = txnsRes.error ? [] : (txnsRes.data ?? []);
   const vendorPayments = txns.filter((t) => t.kind === "vendor_payment");
   const commissionReceipts = txns.filter((t) => t.kind === "commission_receipt");
+
+  // Merge vendor_agreements + vendor_referrals + vendor_assignments by booking_id
+  // so bookings linked during Calendar/Staff booking ALWAYS appear immediately!
+  const byBooking = new Map<string, UnifiedVendorBooking>();
+
+  for (const a of agreements) {
+    byBooking.set(a.booking_id, {
+      agreement_id: a.id,
+      booking_id: a.booking_id,
+      agreed_vendor_amount: Number(a.agreed_vendor_amount || 0),
+      commission_amount: Number(a.commission_amount || 0),
+      vendor_paid_amount: Number(a.vendor_paid_amount || 0),
+      commission_received_amount: Number(a.commission_received_amount || 0),
+      payment_status: a.payment_status,
+      commission_status: a.commission_status,
+      updated_at: a.updated_at ?? null,
+      booking: (a.bookings as unknown as BookingInfo | null) ?? null,
+    });
+  }
+
+  for (const r of refRes.data ?? []) {
+    const comms = (r.vendor_commissions as unknown as { deal_amount: number | null; expected_amount: number | null; status: string }[] | null) ?? [];
+    const firstComm = comms[0];
+    const existing = byBooking.get(r.booking_id);
+    if (!existing) {
+      byBooking.set(r.booking_id, {
+        agreement_id: null,
+        booking_id: r.booking_id,
+        agreed_vendor_amount: Number(firstComm?.deal_amount ?? 0),
+        commission_amount: Number(firstComm?.expected_amount ?? 0),
+        vendor_paid_amount: 0,
+        commission_received_amount: 0,
+        payment_status: "pending",
+        commission_status: firstComm?.status ?? "pending",
+        updated_at: null,
+        booking: (r.bookings as unknown as BookingInfo | null) ?? null,
+      });
+    } else if (existing.agreed_vendor_amount === 0 && firstComm?.deal_amount) {
+      existing.agreed_vendor_amount = Number(firstComm.deal_amount);
+      existing.commission_amount = Number(firstComm.expected_amount ?? existing.commission_amount);
+    }
+  }
+
+  for (const asg of assignRes.data ?? []) {
+    if (!byBooking.has(asg.booking_id)) {
+      byBooking.set(asg.booking_id, {
+        agreement_id: null,
+        booking_id: asg.booking_id,
+        agreed_vendor_amount: 0,
+        commission_amount: 0,
+        vendor_paid_amount: 0,
+        commission_received_amount: 0,
+        payment_status: "pending",
+        commission_status: "pending",
+        updated_at: null,
+        booking: (asg.bookings as unknown as BookingInfo | null) ?? null,
+      });
+    }
+  }
+
+  const unifiedBookings = Array.from(byBooking.values()).sort((a, b) =>
+    (b.booking?.start_at ?? "").localeCompare(a.booking?.start_at ?? "")
+  );
 
   const agreementIds = new Set(agreements.map((a) => a.id));
   const agreementAudits = (auditRes.data ?? []).filter((a) => {
@@ -89,10 +153,10 @@ export default async function VendorDetailPage({
     return nd?.vendor_id === id || (a.old_data && agreementIds.has(a.id));
   });
 
-  const totalAgreedAmount = agreements.reduce((s, a) => s + Number(a.agreed_vendor_amount || 0), 0);
-  const totalCommissionAmount = agreements.reduce((s, a) => s + Number(a.commission_amount || 0), 0);
-  const totalAmountPaid = agreements.reduce((s, a) => s + Number(a.vendor_paid_amount || 0), 0);
-  const totalCommissionReceived = agreements.reduce((s, a) => s + Number(a.commission_received_amount || 0), 0);
+  const totalAgreedAmount = unifiedBookings.reduce((s, a) => s + a.agreed_vendor_amount, 0);
+  const totalCommissionAmount = unifiedBookings.reduce((s, a) => s + a.commission_amount, 0);
+  const totalAmountPaid = unifiedBookings.reduce((s, a) => s + a.vendor_paid_amount, 0);
+  const totalCommissionReceived = unifiedBookings.reduce((s, a) => s + a.commission_received_amount, 0);
   const pendingCommissionCollection = Math.max(totalCommissionAmount - totalCommissionReceived, 0);
 
   return (
@@ -115,7 +179,7 @@ export default async function VendorDetailPage({
               }}
             >
               <button className="rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50">
-                {agreements.length > 0 ? "Archive / Deactivate" : "Delete Vendor"}
+                {unifiedBookings.length > 0 ? "Archive / Deactivate" : "Delete Vendor"}
               </button>
             </form>
             <Link href="/admin/vendors" className={btn.royal}>
@@ -161,18 +225,18 @@ export default async function VendorDetailPage({
           <div>
             <label className="mb-1 block text-xs text-muted">Status</label>
             <div className="rounded-lg border border-champagne/40 bg-ivory px-3 py-2 text-sm font-semibold text-plum">
-              {vendor.is_active ? "Active" : "Inactive"} ({agreements.length} Bookings)
+              {vendor.is_active ? "Active" : "Inactive"} ({unifiedBookings.length} Bookings)
             </div>
           </div>
           <div className="flex items-end sm:col-span-2">
-            <button className={`${btn.royal} w-full`}>Save Vendor Info</button>
+            <SubmitButton label="Save Vendor Info" pendingLabel="Updating..." className={`${btn.royal} w-full`} />
           </div>
         </form>
       </Card>
 
-      {/* Section 2: Booking Listings (with Customer Details & Manual Amount/Commission Entry) */}
+      {/* Section 2: Booking Listings (Live-synced from Booking Calendar with Customer Details & Manual Amount Entry) */}
       <Card title="2. Booking Listings — Customer Details & Manual Amount Entry" className="overflow-hidden !p-0">
-        {!agreements.length ? (
+        {!unifiedBookings.length ? (
           <EmptyState title="No bookings linked to this vendor yet" hint="Select this vendor when creating or editing a booking in the Booking Calendar." />
         ) : (
           <div className={tableCls.wrap}>
@@ -188,19 +252,12 @@ export default async function VendorDetailPage({
                 </tr>
               </thead>
               <tbody className={tableCls.tbody}>
-                {agreements.map((a) => {
-                  const b = a.bookings as unknown as {
-                    id: string;
-                    booking_no: number;
-                    event_category: string;
-                    start_at: string;
-                    halls: { name: string } | null;
-                    customers: { id: string; full_name: string; phone: string; email: string | null } | null;
-                  } | null;
+                {unifiedBookings.map((a) => {
+                  const b = a.booking;
                   const cust = b?.customers;
-                  const formId = `listing-form-${a.id}`;
+                  const formId = `listing-form-${a.booking_id}`;
                   return (
-                    <tr key={`${a.id}-${a.updated_at ?? ""}-${a.agreed_vendor_amount}-${a.commission_amount}`} className={tableCls.tr}>
+                    <tr key={`${a.booking_id}-${a.updated_at ?? ""}-${a.agreed_vendor_amount}-${a.commission_amount}`} className={tableCls.tr}>
                       <td className={`${tableCls.td} font-semibold text-plum`}>
                         {b ? (
                           <Link href={`/admin/bookings/${b.id}`} className="text-royal underline">
@@ -254,15 +311,14 @@ export default async function VendorDetailPage({
                       </td>
                       <td className={`${tableCls.td} text-right`}>
                         <form id={formId} action={saveVendorAgreement} className="inline">
-                          <input type="hidden" name="id" value={a.id} />
+                          <input type="hidden" name="id" value={a.agreement_id ?? ""} />
                           <input type="hidden" name="vendor_id" value={vendor.id} />
+                          <input type="hidden" name="booking_id" value={a.booking_id} />
                           <input type="hidden" name="vendor_paid_amount" value={a.vendor_paid_amount} />
                           <input type="hidden" name="commission_received_amount" value={a.commission_received_amount} />
                           <input type="hidden" name="payment_status" value={a.payment_status} />
                           <input type="hidden" name="commission_status" value={a.commission_status} />
-                          <button type="submit" className={`${btn.primary} py-1.5 text-xs`}>
-                            Save
-                          </button>
+                          <SubmitButton label="Save" pendingLabel="Saving..." className={`${btn.primary} py-1.5 text-xs`} />
                         </form>
                       </td>
                     </tr>
@@ -274,68 +330,30 @@ export default async function VendorDetailPage({
         )}
       </Card>
 
-      {/* Section 3: Financial Details (Edit Agreed Amount & Commission Amount per Booking) */}
-      <Card title="3. Financial Details — Edit Agreed & Commission Amounts">
-        {!agreements.length ? (
-          <p className="text-sm text-muted">No booking agreements to edit yet.</p>
+      {/* Section 3: Financial Details (Audit Trail) */}
+      <Card title="3. Financial Details — Change History">
+        {agreementAudits.length === 0 ? (
+          <p className="text-sm text-muted">
+            Edit Agreed Amount or Commission Amount directly in Booking Listings above; changes are recorded here.
+          </p>
         ) : (
-          <div className="space-y-3">
-            {agreements.map((a) => {
-              const b = a.bookings as unknown as { booking_no: number; event_category: string; customers: { full_name: string } | null } | null;
+          <ul className="space-y-1 text-xs text-muted">
+            {agreementAudits.slice(0, 10).map((log) => {
+              const od = log.old_data as { agreed_vendor_amount?: number; commission_amount?: number } | null;
+              const nd = log.new_data as { agreed_vendor_amount?: number; commission_amount?: number } | null;
               return (
-                <form
-                  key={`${a.id}-${a.updated_at ?? ""}-${a.agreed_vendor_amount}-${a.commission_amount}`}
-                  action={saveVendorAgreement}
-                  className="grid items-end gap-3 rounded-xl border border-champagne/50 bg-ivory/40 p-3 sm:grid-cols-5"
-                >
-                  <input type="hidden" name="id" value={a.id} />
-                  <input type="hidden" name="vendor_id" value={vendor.id} />
-                  <input type="hidden" name="vendor_paid_amount" value={a.vendor_paid_amount} />
-                  <input type="hidden" name="commission_received_amount" value={a.commission_received_amount} />
-                  <input type="hidden" name="payment_status" value={a.payment_status} />
-                  <input type="hidden" name="commission_status" value={a.commission_status} />
-                  <div className="sm:col-span-2">
-                    <p className="text-sm font-semibold text-plum">
-                      SMS{String(b?.booking_no ?? 0).padStart(3, "0")} — {b?.customers?.full_name ?? "Customer"}
-                    </p>
-                    <p className="text-xs text-muted">{b?.event_category ?? "Event"}</p>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-muted">Agreed Amount (₹)</label>
-                    <input name="agreed_vendor_amount" type="number" min={0} defaultValue={a.agreed_vendor_amount} className={`${inputCls} py-1.5 text-xs`} />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-muted">Commission Amount (₹)</label>
-                    <input name="commission_amount" type="number" min={0} defaultValue={a.commission_amount} className={`${inputCls} py-1.5 text-xs`} />
-                  </div>
-                  <button className={`${btn.primary} py-1.5 text-xs`}>Save Terms</button>
-                </form>
+                <li key={log.id}>
+                  {fmtDate(log.created_at)}: Agreed {inr(Number(od?.agreed_vendor_amount ?? 0))} → {inr(Number(nd?.agreed_vendor_amount ?? 0))} · Commission {inr(Number(od?.commission_amount ?? 0))} → {inr(Number(nd?.commission_amount ?? 0))}
+                </li>
               );
             })}
-          </div>
-        )}
-
-        {agreementAudits.length > 0 && (
-          <div className="mt-4 border-t border-champagne/40 pt-3">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Previous Financial Changes</p>
-            <ul className="space-y-1 text-xs text-muted">
-              {agreementAudits.slice(0, 6).map((log) => {
-                const od = log.old_data as { agreed_vendor_amount?: number; commission_amount?: number } | null;
-                const nd = log.new_data as { agreed_vendor_amount?: number; commission_amount?: number } | null;
-                return (
-                  <li key={log.id}>
-                    {fmtDate(log.created_at)}: Agreed {inr(Number(od?.agreed_vendor_amount ?? 0))} → {inr(Number(nd?.agreed_vendor_amount ?? 0))} · Commission {inr(Number(od?.commission_amount ?? 0))} → {inr(Number(nd?.commission_amount ?? 0))}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+          </ul>
         )}
       </Card>
 
       {/* Section 4: Vendor Payments */}
       <Card title="4. Vendor Payments">
-        {agreements.length > 0 && (
+        {agreements.length > 0 ? (
           <form action={recordVendorTransaction} className="mb-5 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <input type="hidden" name="vendor_id" value={vendor.id} />
             <input type="hidden" name="kind" value="vendor_payment" />
@@ -358,7 +376,11 @@ export default async function VendorDetailPage({
             <input name="transaction_reference" placeholder="Transaction Reference" className={inputCls} />
             <button className={btn.primary}>Record Payment</button>
           </form>
-        )}
+        ) : unifiedBookings.length > 0 ? (
+          <p className="mb-4 text-xs text-muted">
+            Save the Agreed Amount in Booking Listings above (or run migration 0004/0008) to record multi-instalment vendor payouts.
+          </p>
+        ) : null}
 
         {!vendorPayments.length ? (
           <p className="text-sm text-muted">No vendor payments recorded yet.</p>
@@ -397,17 +419,17 @@ export default async function VendorDetailPage({
       {/* Section 5: Commission Collection History */}
       <Card title="5. Commission Collection History">
         <div className="mb-4 grid grid-cols-3 gap-3 text-sm">
-          <div className="rounded-lg bg-ivory p-3">
-            <p className="text-xs text-muted">Commission Agreed</p>
-            <p className="money mt-0.5 font-bold text-plum">{inr(totalCommissionAmount)}</p>
+          <div className="flex flex-col rounded-lg bg-ivory p-3">
+            <p className="h-5 text-xs text-muted">Commission Agreed</p>
+            <p className="money mt-1.5 text-lg font-bold leading-none tabular-nums text-plum">{inr(totalCommissionAmount)}</p>
           </div>
-          <div className="rounded-lg bg-ivory p-3">
-            <p className="text-xs text-muted">Amount Actually Received</p>
-            <p className="money mt-0.5 font-bold text-emerald-700">{inr(totalCommissionReceived)}</p>
+          <div className="flex flex-col rounded-lg bg-ivory p-3">
+            <p className="h-5 text-xs text-muted">Amount Actually Received</p>
+            <p className="money mt-1.5 text-lg font-bold leading-none tabular-nums text-emerald-700">{inr(totalCommissionReceived)}</p>
           </div>
-          <div className="rounded-lg bg-ivory p-3">
-            <p className="text-xs text-muted">Pending Commission Collection</p>
-            <p className="money mt-0.5 font-bold text-amber-800">{inr(pendingCommissionCollection)}</p>
+          <div className="flex flex-col rounded-lg bg-ivory p-3">
+            <p className="h-5 text-xs text-muted">Pending Commission Collection</p>
+            <p className="money mt-1.5 text-lg font-bold leading-none tabular-nums text-amber-800">{inr(pendingCommissionCollection)}</p>
           </div>
         </div>
 

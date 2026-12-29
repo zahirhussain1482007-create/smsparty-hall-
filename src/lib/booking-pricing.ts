@@ -22,17 +22,44 @@ export const DEFAULT_FLOORS: FloorConfig[] = [
 export const DEFAULT_ROOM_PRICING: RoomPricingConfig = {
   ac_room_price: 1500,
   non_ac_room_price: 1000,
-  two_room_event_types: ["Wedding", "Engagement", "Marriage", "Anniversary"],
+  two_room_event_types: ["Reception", "Engagement", "Marriage", "Anniversary"],
 };
 
 export type BookingSession = "morning" | "evening" | "both";
 
+export function isFirstOrSecondFloor(floor: { code?: string; name?: string }): boolean {
+  const c = (floor.code ?? "").toLowerCase();
+  const n = (floor.name ?? "").toLowerCase();
+  return c === "first" || c === "second" || n.includes("first") || n.includes("second");
+}
+
+export function expandCoupledFloorIds(floorIds: string[], floors: FloorConfig[]): string[] {
+  const unique = Array.from(new Set(floorIds.filter(Boolean)));
+  const coupled = floors.filter(isFirstOrSecondFloor);
+  if (coupled.length >= 2) {
+    const hasEither = coupled.some((f) => unique.includes(f.id));
+    if (hasEither) {
+      for (const f of coupled) {
+        if (!unique.includes(f.id)) unique.push(f.id);
+      }
+    }
+  }
+  return unique;
+}
+
+export function areAllFloorsBooked(floorIds: string[], floors: FloorConfig[]): boolean {
+  return floors.length > 0 && floors.every((f) => floorIds.includes(f.id));
+}
+
 export function getComplimentaryRooms(
   eventType: string,
   twoRoomEvents: string[] = DEFAULT_ROOM_PRICING.two_room_event_types,
+  allFloorsBooked = false,
 ): number {
+  if (allFloorsBooked) return 2;
   const norm = eventType.trim().toLowerCase();
-  return twoRoomEvents.some((e) => e.trim().toLowerCase() === norm) ? 2 : 1;
+  if (norm === "reception") return 2;
+  return twoRoomEvents.some((e) => e.trim().toLowerCase() === norm && e.trim().toLowerCase() !== "wedding") ? 2 : 1;
 }
 
 export function sessionToTimes(session: BookingSession): { start: string; end: string } {

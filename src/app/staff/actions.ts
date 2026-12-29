@@ -5,9 +5,11 @@ import { createClient } from "@/lib/supabase/server";
 import { requireStaff } from "@/lib/auth";
 import { normalisePhone } from "@/lib/validation";
 import {
+  areAllFloorsBooked,
   calculateBookingTotals,
   DEFAULT_FLOORS,
   DEFAULT_ROOM_PRICING,
+  expandCoupledFloorIds,
   getComplimentaryRooms,
   sessionToTimes,
   type BookingSession,
@@ -72,17 +74,14 @@ export async function createStaffBookingAction(
     return { ok: false, error: "Please select Morning Session, Evening Session, or Both." };
   }
 
-  const uniqueFloorIds = Array.from(new Set(payload.floor_ids.filter(Boolean)));
+  let uniqueFloorIds = Array.from(new Set(payload.floor_ids.filter(Boolean)));
   if (uniqueFloorIds.length === 0) {
-    return { ok: false, error: "Please add at least one floor (up to 3 floors)." };
-  }
-  if (uniqueFloorIds.length > 3) {
-    return { ok: false, error: "Maximum of 3 floors can be allocated per booking." };
+    return { ok: false, error: "Please add at least one floor before selecting rooms or saving." };
   }
 
   // Load centralized pricing & settings from Supabase (with resilient fallback if 0004 not yet run)
-  const [floorsRes, settingsRes] = await Promise.all([
-    supabase.from("floors").select("id, name, base_rate").in("id", uniqueFloorIds).eq("is_active", true),
+  const [allFloorsRes, settingsRes] = await Promise.all([
+    supabase.from("floors").select("id, code, name, base_rate, sort_order").eq("is_active", true),
     supabase
       .from("app_settings")
       .select("setup_buffer_minutes, cleanup_buffer_minutes, ac_room_price, non_ac_room_price, two_room_event_types")
@@ -90,18 +89,16 @@ export async function createStaffBookingAction(
       .maybeSingle(),
   ]);
 
-  let hasMigration0004 = !floorsRes.error && Boolean(floorsRes.data?.length);
-  let floorRows = floorsRes.data ?? [];
+  const allFloors = allFloorsRes.data?.length
+    ? allFloorsRes.data.map((f) => ({ ...f, base_rate: Number(f.base_rate) }))
+    : DEFAULT_FLOORS;
+  let hasMigration0004 = !allFloorsRes.error && Boolean(allFloorsRes.data?.length);
 
-  if (!hasMigration0004) {
-    // Fallback to DEFAULT_FLOORS when 0004 hasn't been applied yet (or IDs are default codes)
-    const fallbackFloors = DEFAULT_FLOORS.filter((f) => uniqueFloorIds.includes(f.id) || uniqueFloorIds.includes(f.code));
-    if (fallbackFloors.length !== uniqueFloorIds.length) {
-      return { ok: false, error: floorsRes.error?.message ?? "One or more selected floors are unavailable." };
-    }
-    floorRows = fallbackFloors.map((f) => ({ id: f.id, name: f.name, base_rate: f.base_rate }));
-  } else if (floorRows.length !== uniqueFloorIds.length) {
-    return { ok: false, error: "One or more selected floors are unavailable." };
+  // Enforce 1st & 2nd floor coupling on the backend
+  uniqueFloorIds = expandCoupledFloorIds(uniqueFloorIds, allFloors);
+  const floorRows = allFloors.filter((f) => uniqueFloorIds.includes(f.id) || uniqueFloorIds.includes(f.code));
+  if (floorRows.length !== uniqueFloorIds.length) {
+    return { ok: false, error: allFloorsRes.error?.message ?? "One or more selected floors are unavailable." };
   }
 
   let settings = settingsRes.data as {
@@ -150,7 +147,8 @@ export async function createStaffBookingAction(
   const nonAcPrice = Number(settings?.non_ac_room_price ?? DEFAULT_ROOM_PRICING.non_ac_room_price);
   const twoRoomEvents = settings?.two_room_event_types ?? DEFAULT_ROOM_PRICING.two_room_event_types;
 
-  const complimentaryRooms = getComplimentaryRooms(payload.event_type, twoRoomEvents);
+  const allBooked = areAllFloorsBooked(uniqueFloorIds, allFloors);
+  const complimentaryRooms = getComplimentaryRooms(payload.event_type, twoRoomEvents, allBooked);
   const acRooms = Math.max(0, Math.floor(Number(payload.ac_rooms) || 0));
   const nonAcRooms = Math.max(0, Math.floor(Number(payload.non_ac_rooms) || 0));
   const otherCharges = Math.max(0, Number(payload.other_charges) || 0);

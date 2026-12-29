@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { EmptyState, fmtDate, inr, tableCls } from "@/components/ui";
+import { EmptyState, Metric, fmtDate, inr, tableCls } from "@/components/ui";
 import { MonthlyRevenueChart, type MonthlyMetricPoint } from "@/components/monthly-revenue-chart";
 import { ConsolidatedPaymentsTable } from "@/components/consolidated-payments-table";
 import { buildConsolidatedPayments } from "@/lib/payments";
@@ -222,51 +222,49 @@ export default async function AdminDashboardPage() {
         </div>
       </section>
 
-      {/* 2. Four KPI Summary Cards */}
+      {/* 2. Four KPI Summary Cards (Standardised Global Metric Component) */}
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className={`${glassCard} flex flex-col justify-between p-5`}>
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Total Enquiries</p>
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#E9E2ED]/80 text-[#302039]">
+        <Metric
+          label="Total Enquiries"
+          value={totalEnquiries}
+          hint={`${monthlyEnquiries} received this month`}
+          icon={
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#E9E2ED]/80 text-[#302039]">
               <MessageSquarePlus className="h-4 w-4" />
             </span>
-          </div>
-          <p className="money mt-3 text-3xl text-plum">{totalEnquiries}</p>
-          <p className="mt-1 text-xs text-muted">{monthlyEnquiries} received this month</p>
-        </div>
-
-        <div className={`${glassCard} flex flex-col justify-between p-5`}>
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Confirmed Bookings</p>
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#E9E2ED]/80 text-[#302039]">
+          }
+        />
+        <Metric
+          label="Confirmed Bookings"
+          value={totalConfirmedBookings}
+          hint={`${monthlyConfirmedBookings} scheduled this month`}
+          icon={
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#E9E2ED]/80 text-[#302039]">
               <CalendarCheck2 className="h-4 w-4" />
             </span>
-          </div>
-          <p className="money mt-3 text-3xl text-[#302039]">{totalConfirmedBookings}</p>
-          <p className="mt-1 text-xs text-muted">{monthlyConfirmedBookings} scheduled this month</p>
-        </div>
-
-        <div className={`${glassCard} flex flex-col justify-between p-5`}>
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Customer Outstanding</p>
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#D6B875]/25 text-[#7a5d1c]">
+          }
+        />
+        <Metric
+          label="Customer Outstanding"
+          value={inr(totalOutstanding)}
+          hint="Agreed total minus payments"
+          icon={
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#D6B875]/25 text-[#7a5d1c]">
               <Wallet className="h-4 w-4" />
             </span>
-          </div>
-          <p className="money mt-3 text-3xl text-plum">{inr(totalOutstanding)}</p>
-          <p className="mt-1 text-xs text-muted">Agreed total minus payments</p>
-        </div>
-
-        <div className={`${glassCard} flex flex-col justify-between p-5`}>
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Total Amount Received</p>
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-800">
+          }
+        />
+        <Metric
+          label="Total Amount Received"
+          value={inr(totalReceived)}
+          hint="Net of recorded transactions"
+          tone="emerald"
+          icon={
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-100 text-emerald-800">
               <IndianRupee className="h-4 w-4" />
             </span>
-          </div>
-          <p className="money mt-3 text-3xl text-emerald-800">{inr(totalReceived)}</p>
-          <p className="mt-1 text-xs text-muted">Net of recorded transactions</p>
-        </div>
+          }
+        />
       </section>
 
       {/* 3. Vendor Commission Overview */}
@@ -278,17 +276,17 @@ export default async function AdminDashboardPage() {
           </Link>
         </header>
         <div className="grid divide-y divide-champagne/40 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          <div className="p-5">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Total Commission</p>
-            <p className="money mt-1.5 text-2xl text-plum">{inr(totalCommission)}</p>
+          <div className="flex flex-col p-5">
+            <p className="h-5 text-xs font-medium uppercase tracking-wide text-muted">Total Commission</p>
+            <p className="money mt-2 text-2xl font-bold leading-none tabular-nums text-plum">{inr(totalCommission)}</p>
           </div>
-          <div className="p-5">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Commission Paid</p>
-            <p className="money mt-1.5 text-2xl text-emerald-800">{inr(totalCommissionPaid)}</p>
+          <div className="flex flex-col p-5">
+            <p className="h-5 text-xs font-medium uppercase tracking-wide text-muted">Commission Paid</p>
+            <p className="money mt-2 text-2xl font-bold leading-none tabular-nums text-emerald-800">{inr(totalCommissionPaid)}</p>
           </div>
-          <div className="p-5">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted">Commission Pending</p>
-            <p className="money mt-1.5 text-2xl text-[#302039]">{inr(totalCommissionPending)}</p>
+          <div className="flex flex-col p-5">
+            <p className="h-5 text-xs font-medium uppercase tracking-wide text-muted">Commission Pending</p>
+            <p className="money mt-2 text-2xl font-bold leading-none tabular-nums text-[#302039]">{inr(totalCommissionPending)}</p>
           </div>
         </div>
       </section>

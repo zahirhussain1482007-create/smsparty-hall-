@@ -527,6 +527,20 @@ export async function deleteExpenseCategory(id: string) {
 export async function ensureRecurringSalaries(targetYear?: number, targetMonth?: number) {
   const supabase = await createClient();
 
+  // Fast-path check: if current month already has records for all active employees, skip RPC
+  if (!targetYear && !targetMonth) {
+    const now = new Date();
+    const curY = now.getFullYear();
+    const curM = now.getMonth() + 1;
+    const [empCnt, recCnt] = await Promise.all([
+      supabase.from("employees").select("id", { count: "exact", head: true }).eq("is_active", true).is("deleted_at", null),
+      supabase.from("employee_salary_records").select("id", { count: "exact", head: true }).eq("year", curY).eq("month", curM),
+    ]);
+    if (!empCnt.error && !recCnt.error && (empCnt.count ?? 0) > 0 && (recCnt.count ?? 0) >= (empCnt.count ?? 0)) {
+      return;
+    }
+  }
+
   // Prefer DB-side atomic RPC if migration 0006 is applied
   const { error: rpcErr } = targetYear && targetMonth
     ? await supabase.rpc("generate_monthly_salaries", { target_year: targetYear, target_month: targetMonth })

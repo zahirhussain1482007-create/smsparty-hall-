@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/auth";
 
@@ -22,25 +23,31 @@ export async function createVendor(formData: FormData) {
 
   if (!name) return;
 
-  await supabase.from("vendors").insert({
-    name,
-    category,
-    contact_person,
-    phone,
-    email,
-    address,
-    commission_type,
-    commission_rate,
-    commission_fixed,
-    commission_agreement,
-    notes,
-  });
+  const { data } = await supabase
+    .from("vendors")
+    .insert({
+      name,
+      category,
+      contact_person,
+      phone,
+      email,
+      address,
+      commission_type,
+      commission_rate,
+      commission_fixed,
+      commission_agreement,
+      notes,
+    })
+    .select("id")
+    .single();
 
   revalidatePath("/admin/vendors");
   revalidatePath("/admin/calendar");
   revalidatePath("/admin/bookings");
   revalidatePath("/admin/reports");
   revalidatePath("/staff");
+
+  redirect(data?.id ? `/admin/vendors/${data.id}` : "/admin/vendors");
 }
 
 export async function updateVendorProfile(formData: FormData) {
@@ -253,6 +260,8 @@ export async function saveVendorAgreement(formData: FormData) {
   const notes = String(formData.get("notes") ?? "").trim() || null;
 
   let resolvedVendorId = vendor_id;
+  let resolvedBookingId = booking_id;
+
   if (id) {
     const { data: prev } = await supabase
       .from("vendor_agreements")
@@ -260,7 +269,7 @@ export async function saveVendorAgreement(formData: FormData) {
       .eq("id", id)
       .maybeSingle();
 
-    const { data: updated } = await supabase
+    const { data: updated, error: ue } = await supabase
       .from("vendor_agreements")
       .update({
         agreed_vendor_amount,
@@ -274,9 +283,13 @@ export async function saveVendorAgreement(formData: FormData) {
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
-      .select("vendor_id")
+      .select("vendor_id, booking_id")
       .maybeSingle();
-    if (updated?.vendor_id) resolvedVendorId = updated.vendor_id;
+
+    if (!ue && updated) {
+      resolvedVendorId = updated.vendor_id;
+      resolvedBookingId = updated.booking_id;
+    }
 
     if (prev && (Number(prev.agreed_vendor_amount) !== agreed_vendor_amount || Number(prev.commission_amount) !== commission_amount)) {
       await supabase.from("expense_audit_logs").insert({
@@ -293,25 +306,89 @@ export async function saveVendorAgreement(formData: FormData) {
       supabase.from("bookings").select("customer_id").eq("id", booking_id).maybeSingle(),
       supabase.from("vendors").select("category").eq("id", vendor_id).maybeSingle(),
     ]);
-    if (!b || !v) return;
-    await supabase.from("vendor_agreements").upsert(
-      {
-        vendor_id,
-        booking_id,
-        customer_id: b.customer_id,
-        service_category: v.category,
-        agreed_vendor_amount,
-        commission_amount,
-        commission_pct,
-        vendor_paid_amount,
-        commission_received_amount,
-        commission_status,
-        payment_status,
-        notes,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "vendor_id,booking_id" },
-    );
+    if (b && v) {
+      await supabase.from("vendor_agreements").upsert(
+        {
+          vendor_id,
+          booking_id,
+          customer_id: b.customer_id,
+          service_category: v.category,
+          agreed_vendor_amount,
+          commission_amount,
+          commission_pct,
+          vendor_paid_amount,
+          commission_received_amount,
+          commission_status,
+          payment_status,
+          notes,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "vendor_id,booking_id" },
+      );
+    }
+  }
+
+  // Always sync into vendor_referrals + vendor_commissions so base schema stays in sync even without migration 0004
+  if (resolvedVendorId && resolvedBookingId) {
+    const { data: refRow } = await supabase
+      .from("vendor_referrals")
+      .select("id")
+      .eq("vendor_id", resolvedVendorId)
+      .eq("booking_id", resolvedBookingId)
+      .maybeSingle();
+
+    let referralId = refRow?.id;
+    if (!referralId) {
+      const [{ data: b }, { data: v }] = await Promise.all([
+        supabase.from("bookings").select("customer_id").eq("id", resolvedBookingId).maybeSingle(),
+        supabase.from("vendors").select("category").eq("id", resolvedVendorId).maybeSingle(),
+      ]);
+      if (b && v) {
+        const { data: insRef } = await supabase
+          .from("vendor_referrals")
+          .insert({
+            booking_id: resolvedBookingId,
+            customer_id: b.customer_id,
+            vendor_id: resolvedVendorId,
+            category: v.category,
+            referred_by: me.id,
+          })
+          .select("id")
+          .single();
+        referralId = insRef?.id;
+      }
+    }
+
+    if (referralId) {
+      const { data: existingComm } = await supabase
+        .from("vendor_commissions")
+        .select("id, deal_amount, expected_amount")
+        .eq("referral_id", referralId)
+        .maybeSingle();
+
+      const nextStatus = commission_amount > 0 ? "agreed" : "not_agreed";
+      if (existingComm) {
+        await supabase
+          .from("vendor_commissions")
+          .update({
+            deal_amount: agreed_vendor_amount,
+            commission_type: commission_amount > 0 ? "fixed" : "none",
+            agreed_fixed: commission_amount,
+            expected_amount: commission_amount,
+            status: commission_status === "received" ? "received" : nextStatus,
+          })
+          .eq("id", existingComm.id);
+      } else {
+        await supabase.from("vendor_commissions").insert({
+          referral_id: referralId,
+          deal_amount: agreed_vendor_amount,
+          commission_type: commission_amount > 0 ? "fixed" : "none",
+          agreed_fixed: commission_amount,
+          expected_amount: commission_amount,
+          status: nextStatus,
+        });
+      }
+    }
   }
 
   revalidatePath("/admin/vendors");

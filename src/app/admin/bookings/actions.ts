@@ -6,8 +6,10 @@ import { createClient } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/auth";
 import { normalisePhone } from "@/lib/validation";
 import {
+  areAllFloorsBooked,
   calculateBookingTotals,
   DEFAULT_ROOM_PRICING,
+  expandCoupledFloorIds,
   getComplimentaryRooms,
   sessionToTimes,
   type BookingSession,
@@ -211,13 +213,8 @@ export async function editAdminBookingAction(payload: {
   if (!payload.customer_name.trim() || phone.length !== 10) {
     return { ok: false, error: "Valid customer name and 10-digit phone are required." };
   }
-  const uniqueFloorIds = Array.from(new Set(payload.floor_ids.filter(Boolean)));
-  if (uniqueFloorIds.length === 0 || uniqueFloorIds.length > 3) {
-    return { ok: false, error: "Select between 1 and 3 floors." };
-  }
-
-  const [{ data: floorRows }, { data: settings }] = await Promise.all([
-    supabase.from("floors").select("id, name, base_rate").in("id", uniqueFloorIds).eq("is_active", true),
+  const [{ data: allFloorsRes }, { data: settings }] = await Promise.all([
+    supabase.from("floors").select("id, code, name, base_rate, sort_order").eq("is_active", true),
     supabase
       .from("app_settings")
       .select("setup_buffer_minutes, cleanup_buffer_minutes, ac_room_price, non_ac_room_price, two_room_event_types")
@@ -225,7 +222,13 @@ export async function editAdminBookingAction(payload: {
       .maybeSingle(),
   ]);
 
-  if (!floorRows || floorRows.length !== uniqueFloorIds.length) {
+  const allFloors = (allFloorsRes ?? []).map((f) => ({ ...f, base_rate: Number(f.base_rate) }));
+  const uniqueFloorIds = expandCoupledFloorIds(payload.floor_ids, allFloors);
+  if (uniqueFloorIds.length === 0) {
+    return { ok: false, error: "Select at least 1 floor." };
+  }
+  const floorRows = allFloors.filter((f) => uniqueFloorIds.includes(f.id));
+  if (floorRows.length !== uniqueFloorIds.length) {
     return { ok: false, error: "Invalid floor selection." };
   }
 
@@ -251,7 +254,8 @@ export async function editAdminBookingAction(payload: {
   const nonAcPrice = Number(settings?.non_ac_room_price ?? DEFAULT_ROOM_PRICING.non_ac_room_price);
   const twoRoomEvents = settings?.two_room_event_types ?? DEFAULT_ROOM_PRICING.two_room_event_types;
 
-  const complimentaryRooms = getComplimentaryRooms(payload.event_type, twoRoomEvents);
+  const allBooked = areAllFloorsBooked(uniqueFloorIds, allFloors);
+  const complimentaryRooms = getComplimentaryRooms(payload.event_type, twoRoomEvents, allBooked);
   const acRooms = Math.max(0, Math.floor(payload.ac_rooms || 0));
   const nonAcRooms = Math.max(0, Math.floor(payload.non_ac_rooms || 0));
   const discount = Math.max(0, payload.discount_amount || 0);

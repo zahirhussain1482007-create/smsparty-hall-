@@ -24,22 +24,22 @@ export default async function ExpenseDashboardPage({ searchParams }: {
   const [fnRes, moRes, salRes, catsRes, bookingsRes] = await Promise.all([
     supabase
       .from("function_expenses")
-      .select("*, bookings(booking_no, start_at, customers(full_name))")
+      .select("id, booking_id, category_name, assigned_to_name, amount, payment_date, payment_status, bookings(booking_no, start_at, customers(full_name))")
       .is("deleted_at", null)
       .order("payment_date", { ascending: false }),
     supabase
       .from("monthly_expenses")
-      .select("*")
+      .select("id, category_name, payee_name, month, year, amount, payment_date, payment_status")
       .is("deleted_at", null)
       .order("year", { ascending: false })
       .order("month", { ascending: false }),
     supabase
       .from("employee_salary_records")
-      .select("*, employees(name, role_title)")
+      .select("id, month, year, amount, payment_date, due_date, payment_status, employees(name, role_title)")
       .order("year", { ascending: false })
       .order("month", { ascending: false }),
     supabase.from("expense_categories").select("id, name").is("deleted_at", null).order("name"),
-    supabase.from("bookings").select("id, booking_no, customers(full_name)").is("deleted_at", null).order("booking_no", { ascending: false }),
+    supabase.from("bookings").select("id, booking_no, customers(full_name)").is("deleted_at", null).order("booking_no", { ascending: false }).limit(100),
   ]);
 
   const fnAll = (fnRes.data ?? []).filter((e) => {

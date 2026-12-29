@@ -21,7 +21,7 @@ export const tableCls = {
   th: "px-5 py-3.5 font-semibold",
   tbody: "divide-y divide-champagne/40 bg-white",
   tr: "even:bg-ivory/50 hover:bg-[#E9E2ED]/30 transition-colors",
-  td: "px-5 py-3.5",
+  td: "px-5 py-3.5 align-middle",
 };
 
 export function Card({ children, className, title, action }: {
@@ -61,12 +61,47 @@ export function StatusBadge({ status }: { status: EnquiryStatus }) {
   );
 }
 
-export function Metric({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+const METRIC_TONE = {
+  default: "text-plum",
+  emerald: "text-emerald-800",
+  red: "text-red-700",
+  royal: "text-royal",
+} as const;
+
+export function Metric({
+  label,
+  value,
+  hint,
+  icon,
+  tone = "default",
+  className,
+}: {
+  label: string;
+  value: string | number;
+  hint?: string;
+  icon?: React.ReactNode;
+  tone?: keyof typeof METRIC_TONE;
+  className?: string;
+}) {
   return (
-    <div className="rounded-xl border border-champagne/50 bg-white/90 p-5 shadow-sm backdrop-blur-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-muted">{label}</p>
-      <p className="money mt-2 text-2xl text-plum">{value}</p>
-      {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
+    <div
+      className={clsx(
+        "flex h-full flex-col rounded-xl border border-champagne/50 bg-white/90 p-5 shadow-sm backdrop-blur-sm transition-shadow hover:shadow-md",
+        className,
+      )}
+    >
+      <div className="flex h-9 items-start justify-between gap-2">
+        <p className="line-clamp-2 text-xs font-medium uppercase leading-snug tracking-wide text-muted">
+          {label}
+        </p>
+        {icon && <span className="shrink-0">{icon}</span>}
+      </div>
+      <p className={clsx("money mt-2 text-2xl font-bold leading-none tabular-nums", METRIC_TONE[tone])}>
+        {value}
+      </p>
+      <p className="mt-auto pt-2.5 truncate text-xs leading-snug text-muted">
+        {hint ?? "\u00A0"}
+      </p>
     </div>
   );
 }

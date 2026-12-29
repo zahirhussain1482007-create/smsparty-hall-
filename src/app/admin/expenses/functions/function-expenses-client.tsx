@@ -98,16 +98,26 @@ export function FunctionExpensesClient({
 
   const isClosed = Boolean(closure?.is_closed);
 
+  const [formTab, setFormTab] = useState<"all" | "other">("all");
   const [paymentDate, setPaymentDate] = useState<string>(
     expenses[0]?.payment_date ?? booking.event_date.slice(0, 10)
   );
   const [paymentMode, setPaymentMode] = useState<string>(expenses[0]?.payment_mode ?? "cash");
 
-  // Build one consolidated draft row per active category, pre-populated from saved expenses
+  // Build one consolidated draft row per active category + always include Other Expenses row
+  const effectiveCategories: FnCategoryOption[] = categories.some((c) => /other/i.test(c.name))
+    ? categories
+    : [
+        ...categories,
+        { id: "__other__", name: "Other Expenses", expense_type: "fixed", unit_name: null, default_rate: null },
+      ];
+
   const [rows, setRows] = useState<DraftRow[]>(() =>
-    categories.map((cat) => {
+    effectiveCategories.map((cat) => {
       const matched = expenses.filter(
-        (e) => e.category_id === cat.id || e.category_name.toLowerCase() === cat.name.toLowerCase()
+        (e) =>
+          (cat.id !== "__other__" && e.category_id === cat.id) ||
+          e.category_name.toLowerCase() === cat.name.toLowerCase()
       );
       const first = matched[0];
       const totalAmt = matched.reduce((s, e) => s + Number(e.amount || 0), 0);
@@ -179,7 +189,7 @@ export function FunctionExpensesClient({
     const items: ConsolidatedExpenseItemInput[] = rows.map((r) => {
       const team = teams.find((t) => t.id === r.team_id);
       return {
-        category_id: r.category_id,
+        category_id: r.category_id === "__other__" ? "" : r.category_id,
         category_name: r.category_name,
         expense_type: r.expense_type,
         team_id: r.team_id || null,
@@ -286,8 +296,28 @@ export function FunctionExpensesClient({
             </div>
           )}
 
+          <div className="flex flex-wrap gap-2 border-b border-champagne/30 bg-ivory/60 px-5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setFormTab("all")}
+              className={formTab === "all" ? btn.royal : btn.secondary}
+            >
+              All Categories
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormTab("other")}
+              className={formTab === "other" ? btn.royal : btn.secondary}
+            >
+              Other Expenses
+            </button>
+          </div>
+
           <div className="divide-y divide-champagne/30">
-            {rows.map((row, idx) => {
+            {rows
+              .map((row, idx) => ({ row, idx }))
+              .filter(({ row }) => (formTab === "other" ? /other/i.test(row.category_name) : true))
+              .map(({ row, idx }) => {
               const catTeams = teams.filter(
                 (t) =>
                   t.category_id === row.category_id ||
@@ -507,26 +537,26 @@ export function FunctionExpensesClient({
           )}
         </div>
         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-4">
-          <div className="rounded-lg bg-ivory p-3">
-            <dt className="text-[11px] uppercase text-muted">Final Booking Value</dt>
-            <dd className="money mt-1 text-lg font-bold text-plum">{inr(booking.final_amount)}</dd>
+          <div className="flex flex-col rounded-lg bg-ivory p-3">
+            <dt className="h-5 text-[11px] uppercase text-muted">Final Booking Value</dt>
+            <dd className="money mt-1.5 text-lg font-bold leading-none tabular-nums text-plum">{inr(booking.final_amount)}</dd>
           </div>
-          <div className="rounded-lg bg-ivory p-3">
-            <dt className="text-[11px] uppercase text-muted">Customer Received</dt>
-            <dd className="money mt-1 text-lg font-bold text-emerald-800">{inr(financials.received)}</dd>
+          <div className="flex flex-col rounded-lg bg-ivory p-3">
+            <dt className="h-5 text-[11px] uppercase text-muted">Customer Received</dt>
+            <dd className="money mt-1.5 text-lg font-bold leading-none tabular-nums text-emerald-800">{inr(financials.received)}</dd>
           </div>
-          <div className="rounded-lg bg-ivory p-3">
-            <dt className="text-[11px] uppercase text-muted">Customer Pending</dt>
+          <div className="flex flex-col rounded-lg bg-ivory p-3">
+            <dt className="h-5 text-[11px] uppercase text-muted">Customer Pending</dt>
             <dd
-              className="money mt-1 text-lg font-bold"
+              className="money mt-1.5 text-lg font-bold leading-none tabular-nums"
               style={{ color: financials.pendingBalance > 0 ? "#DC2626" : "#16834A" }}
             >
               {inr(financials.pendingBalance)}
             </dd>
           </div>
-          <div className="rounded-lg border border-champagne bg-[#302039] p-3 text-white">
-            <dt className="text-[11px] uppercase text-champagne">Total Function Expenses</dt>
-            <dd className="money mt-1 text-lg font-bold">{inr(summary.total)}</dd>
+          <div className="flex flex-col rounded-lg border border-champagne bg-[#302039] p-3 text-white">
+            <dt className="h-5 text-[11px] uppercase text-champagne">Total Function Expenses</dt>
+            <dd className="money mt-1.5 text-lg font-bold leading-none tabular-nums">{inr(summary.total)}</dd>
           </div>
         </dl>
       </section>

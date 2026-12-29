@@ -61,8 +61,8 @@ export const COMMISSION_STATUSES = [
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number][0];
 
 export const EVENT_TYPES = [
-  "Wedding", "Marriage", "Reception", "Engagement", "Birthday", "Anniversary",
-  "Baby shower", "Corporate event", "Other",
+  "Marriage", "Reception", "Engagement", "Birthday", "Anniversary",
+  "Puberty", "Get Together", "Baby shower", "Corporate event", "Other",
 ];
 export const ENQUIRY_SOURCES = [
   ["walk_in", "Walk-in"], ["phone", "Phone call"], ["whatsapp", "WhatsApp"],
