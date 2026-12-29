@@ -37,6 +37,38 @@ export async function createVendor(formData: FormData) {
   });
 
   revalidatePath("/admin/vendors");
+  revalidatePath("/admin/calendar");
+  revalidatePath("/admin/bookings");
+  revalidatePath("/admin/reports");
+  revalidatePath("/staff");
+}
+
+export async function updateVendorProfile(formData: FormData) {
+  await requireAdmin();
+  const supabase = await createClient();
+
+  const id = String(formData.get("id") ?? "");
+  const name = String(formData.get("name") ?? "").trim();
+  const category = String(formData.get("category") ?? "other");
+  const contact_person = String(formData.get("contact_person") ?? "").trim() || null;
+  const phone = String(formData.get("phone") ?? "").trim() || null;
+  const email = String(formData.get("email") ?? "").trim() || null;
+  const address = String(formData.get("address") ?? "").trim() || null;
+  const notes = String(formData.get("notes") ?? "").trim() || null;
+
+  if (!id || !name) return;
+
+  await supabase
+    .from("vendors")
+    .update({ name, category, contact_person, phone, email, address, notes })
+    .eq("id", id);
+
+  revalidatePath("/admin/vendors");
+  revalidatePath(`/admin/vendors/${id}`);
+  revalidatePath("/admin/calendar");
+  revalidatePath("/admin/bookings");
+  revalidatePath("/admin/reports");
+  revalidatePath("/staff");
 }
 
 export async function toggleVendorActive(id: string, isActive: boolean) {
@@ -44,6 +76,9 @@ export async function toggleVendorActive(id: string, isActive: boolean) {
   const supabase = await createClient();
   await supabase.from("vendors").update({ is_active: !isActive }).eq("id", id);
   revalidatePath("/admin/vendors");
+  revalidatePath(`/admin/vendors/${id}`);
+  revalidatePath("/admin/calendar");
+  revalidatePath("/staff");
 }
 
 export async function createReferral(formData: FormData) {
@@ -177,8 +212,9 @@ export async function saveVendorAgreement(formData: FormData) {
   const payment_status = String(formData.get("payment_status") ?? "pending");
   const notes = String(formData.get("notes") ?? "").trim() || null;
 
+  let resolvedVendorId = vendor_id;
   if (id) {
-    await supabase
+    const { data: updated } = await supabase
       .from("vendor_agreements")
       .update({
         agreed_vendor_amount,
@@ -191,7 +227,10 @@ export async function saveVendorAgreement(formData: FormData) {
         notes,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", id);
+      .eq("id", id)
+      .select("vendor_id")
+      .maybeSingle();
+    if (updated?.vendor_id) resolvedVendorId = updated.vendor_id;
   } else if (vendor_id && booking_id) {
     const [{ data: b }, { data: v }] = await Promise.all([
       supabase.from("bookings").select("customer_id").eq("id", booking_id).maybeSingle(),
@@ -212,12 +251,16 @@ export async function saveVendorAgreement(formData: FormData) {
         commission_status,
         payment_status,
         notes,
+        updated_at: new Date().toISOString(),
       },
       { onConflict: "vendor_id,booking_id" },
     );
   }
 
   revalidatePath("/admin/vendors");
+  if (resolvedVendorId) revalidatePath(`/admin/vendors/${resolvedVendorId}`);
+  revalidatePath("/admin/reports");
+  revalidatePath("/admin/calendar");
   revalidatePath("/admin");
 }
 

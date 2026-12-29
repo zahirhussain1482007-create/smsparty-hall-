@@ -5,6 +5,8 @@ import { Card, EmptyState, Metric, PageHeader, btn, inputCls, inr, tableCls } fr
 import { VENDOR_CATEGORIES } from "@/lib/constants";
 import { createVendor, saveVendorAgreement, toggleVendorActive } from "./actions";
 
+export const dynamic = "force-dynamic";
+
 export default async function VendorsPage({ searchParams }: {
   searchParams: Promise<{ vendor?: string }>;
 }) {
@@ -160,7 +162,7 @@ export default async function VendorsPage({ searchParams }: {
               const b = a.bookings as unknown as { booking_no: number } | null;
               const c = a.customers as unknown as { full_name: string } | null;
               return (
-                <form key={a.id} action={saveVendorAgreement} className="rounded-xl border border-champagne/60 bg-ivory/40 p-4">
+                <form key={`${a.id}-${a.updated_at ?? ""}-${a.agreed_vendor_amount}-${a.commission_amount}-${a.vendor_paid_amount}-${a.commission_received_amount}`} action={saveVendorAgreement} className="rounded-xl border border-champagne/60 bg-ivory/40 p-4">
                   <input type="hidden" name="id" value={a.id} />
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-champagne/40 pb-2">
                     <div>

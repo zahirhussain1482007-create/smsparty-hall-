@@ -3,8 +3,8 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, Metric, PageHeader, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
-import { PAYMENT_MODES } from "@/lib/constants";
-import { recordVendorTransaction, saveVendorAgreement } from "../actions";
+import { PAYMENT_MODES, VENDOR_CATEGORIES } from "@/lib/constants";
+import { recordVendorTransaction, saveVendorAgreement, updateVendorProfile } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -55,30 +55,46 @@ export default async function VendorDetailPage({
         }
       />
 
-      {/* Vendor Profile Info */}
-      <Card>
-        <div className="grid gap-4 text-sm sm:grid-cols-4">
+      {/* Vendor Profile Info + Edit */}
+      <Card title="Vendor Profile & Details">
+        <form key={`${vendor.id}-${vendor.name}-${vendor.category}-${vendor.phone ?? ""}`} action={updateVendorProfile} className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <input type="hidden" name="id" value={vendor.id} />
           <div>
-            <p className="text-xs uppercase text-muted">Vendor Name</p>
-            <p className="mt-0.5 font-semibold text-plum">{vendor.name}</p>
+            <label className="mb-1 block text-xs text-muted">Vendor Name *</label>
+            <input name="name" required defaultValue={vendor.name} className={inputCls} />
           </div>
           <div>
-            <p className="text-xs uppercase text-muted">Category</p>
-            <p className="mt-0.5 capitalize font-medium text-plum">{vendor.category.replace("_", " ")}</p>
+            <label className="mb-1 block text-xs text-muted">Category *</label>
+            <select name="category" required defaultValue={vendor.category} className={inputCls}>
+              {VENDOR_CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
           </div>
           <div>
-            <p className="text-xs uppercase text-muted">Contact Details</p>
-            <p className="mt-0.5 text-plum">
-              {vendor.contact_person || "—"}
-              {vendor.phone && <span className="block text-xs text-muted">{vendor.phone}</span>}
-              {vendor.email && <span className="block text-xs text-muted">{vendor.email}</span>}
-            </p>
+            <label className="mb-1 block text-xs text-muted">Contact Person</label>
+            <input name="contact_person" defaultValue={vendor.contact_person ?? ""} className={inputCls} />
           </div>
           <div>
-            <p className="text-xs uppercase text-muted">Associated Bookings</p>
-            <p className="mt-0.5 font-semibold text-plum">{agreements.length} Booking(s)</p>
+            <label className="mb-1 block text-xs text-muted">Phone</label>
+            <input name="phone" defaultValue={vendor.phone ?? ""} className={inputCls} />
           </div>
-        </div>
+          <div>
+            <label className="mb-1 block text-xs text-muted">Email</label>
+            <input name="email" type="email" defaultValue={vendor.email ?? ""} className={inputCls} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-muted">Address</label>
+            <input name="address" defaultValue={vendor.address ?? ""} className={inputCls} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-muted">Associated Bookings</label>
+            <div className="rounded-lg border border-champagne/40 bg-ivory px-3 py-2 text-sm font-semibold text-plum">
+              {agreements.length} Booking(s)
+            </div>
+          </div>
+          <div className="flex items-end">
+            <button className={`${btn.royal} w-full`}>Update Vendor Details</button>
+          </div>
+        </form>
       </Card>
 
       {/* 4 Summary Cards (No Net Payable) */}
@@ -136,7 +152,7 @@ export default async function VendorDetailPage({
                         {inr(Number(a.commission_amount || 0))}
                       </td>
                       <td className={`${tableCls.td} text-right`}>
-                        <form action={saveVendorAgreement} className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <form key={`${a.id}-${a.updated_at ?? ""}-${a.agreed_vendor_amount}-${a.commission_amount}`} action={saveVendorAgreement} className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <input type="hidden" name="id" value={a.id} />
                           <input type="hidden" name="vendor_id" value={vendor.id} />
                           <input type="hidden" name="vendor_paid_amount" value={a.vendor_paid_amount} />
