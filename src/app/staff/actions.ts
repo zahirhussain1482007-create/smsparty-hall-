@@ -6,6 +6,7 @@ import { requireStaff } from "@/lib/auth";
 import { normalisePhone } from "@/lib/validation";
 import {
   calculateBookingTotals,
+  DEFAULT_FLOORS,
   DEFAULT_ROOM_PRICING,
   getComplimentaryRooms,
   sessionToTimes,
@@ -79,8 +80,8 @@ export async function createStaffBookingAction(
     return { ok: false, error: "Maximum of 3 floors can be allocated per booking." };
   }
 
-  // Load centralized pricing & settings from Supabase
-  const [{ data: floorRows, error: fe }, { data: settings }] = await Promise.all([
+  // Load centralized pricing & settings from Supabase (with resilient fallback if 0004 not yet run)
+  const [floorsRes, settingsRes] = await Promise.all([
     supabase.from("floors").select("id, name, base_rate").in("id", uniqueFloorIds).eq("is_active", true),
     supabase
       .from("app_settings")
@@ -89,29 +90,60 @@ export async function createStaffBookingAction(
       .maybeSingle(),
   ]);
 
-  if (fe || !floorRows || floorRows.length !== uniqueFloorIds.length) {
-    return { ok: false, error: "One or more selected floors are unavailable. Ensure database migration 0004 is applied." };
+  let hasMigration0004 = !floorsRes.error && Boolean(floorsRes.data?.length);
+  let floorRows = floorsRes.data ?? [];
+
+  if (!hasMigration0004) {
+    // Fallback to DEFAULT_FLOORS when 0004 hasn't been applied yet (or IDs are default codes)
+    const fallbackFloors = DEFAULT_FLOORS.filter((f) => uniqueFloorIds.includes(f.id) || uniqueFloorIds.includes(f.code));
+    if (fallbackFloors.length !== uniqueFloorIds.length) {
+      return { ok: false, error: floorsRes.error?.message ?? "One or more selected floors are unavailable." };
+    }
+    floorRows = fallbackFloors.map((f) => ({ id: f.id, name: f.name, base_rate: f.base_rate }));
+  } else if (floorRows.length !== uniqueFloorIds.length) {
+    return { ok: false, error: "One or more selected floors are unavailable." };
+  }
+
+  let settings = settingsRes.data as {
+    setup_buffer_minutes?: number | null;
+    cleanup_buffer_minutes?: number | null;
+    ac_room_price?: number | null;
+    non_ac_room_price?: number | null;
+    two_room_event_types?: string[] | null;
+  } | null;
+
+  if (settingsRes.error) {
+    const baseSettings = await supabase
+      .from("app_settings")
+      .select("setup_buffer_minutes, cleanup_buffer_minutes")
+      .eq("id", true)
+      .maybeSingle();
+    settings = baseSettings.data;
   }
 
   const sessionsToBook: ("morning" | "evening")[] =
     payload.session === "both" ? ["morning", "evening"] : [payload.session];
 
-  // Server-side per-floor, per-session availability check
-  const { data: existingSlots } = await supabase
-    .from("booking_floors")
-    .select("floor_id, session, floors(name)")
-    .eq("event_date", payload.event_date)
-    .eq("is_confirmed", true)
-    .in("floor_id", uniqueFloorIds)
-    .in("session", sessionsToBook);
+  if (hasMigration0004) {
+    // Server-side per-floor, per-session availability check
+    const { data: existingSlots, error: slotErr } = await supabase
+      .from("booking_floors")
+      .select("floor_id, session, floors(name)")
+      .eq("event_date", payload.event_date)
+      .eq("is_confirmed", true)
+      .in("floor_id", uniqueFloorIds)
+      .in("session", sessionsToBook);
 
-  if (existingSlots?.length) {
-    const first = existingSlots[0];
-    const fname = (first.floors as unknown as { name: string } | null)?.name ?? "Selected floor";
-    return {
-      ok: false,
-      error: `${fname} is already booked for the ${first.session} session on ${payload.event_date}.`,
-    };
+    if (slotErr) {
+      hasMigration0004 = false;
+    } else if (existingSlots?.length) {
+      const first = existingSlots[0];
+      const fname = (first.floors as unknown as { name: string } | null)?.name ?? "Selected floor";
+      return {
+        ok: false,
+        error: `${fname} is already booked for the ${first.session} session on ${payload.event_date}.`,
+      };
+    }
   }
 
   const acPrice = Number(settings?.ac_room_price ?? DEFAULT_ROOM_PRICING.ac_room_price);
@@ -213,66 +245,97 @@ export async function createStaffBookingAction(
 
   const notesText = [payload.requirements?.trim() || "", payload.notes?.trim() || ""].filter(Boolean).join("\n");
 
-  // 3. Insert booking
-  const { data: booking, error: be } = await supabase
-    .from("bookings")
-    .insert({
-      customer_id: customerId,
-      enquiry_id: enq.id,
-      hall_id: payload.hall_id,
-      event_category: payload.event_type,
-      start_at: startAt,
-      end_at: endAt,
-      setup_buffer_minutes: setup,
-      cleanup_buffer_minutes: cleanup,
-      block_start: blockStart,
-      block_end: blockEnd,
-      guest_count: payload.guest_count || null,
-      session_type: payload.session,
-      uses_floor_allocation: true,
-      hall_charges: totals.hallCharges,
-      room_charges: totals.roomCharges,
-      other_charges: totals.otherCharges,
-      subtotal_amount: totals.subtotal,
-      discount_amount: totals.discount,
-      complimentary_rooms: complimentaryRooms,
-      ac_rooms: acRooms,
-      non_ac_rooms: nonAcRooms,
-      total_amount: totals.finalAmount,
-      status: "confirmed",
-      notes: notesText || null,
-      created_by: me.id,
-    })
-    .select("id, booking_no")
-    .single();
+  // 3. Insert booking (with automatic fallback if 0004 columns aren't in DB yet)
+  const baseBookingInsert = {
+    customer_id: customerId,
+    enquiry_id: enq.id,
+    hall_id: payload.hall_id,
+    event_category: payload.event_type,
+    start_at: startAt,
+    end_at: endAt,
+    setup_buffer_minutes: setup,
+    cleanup_buffer_minutes: cleanup,
+    block_start: blockStart,
+    block_end: blockEnd,
+    guest_count: payload.guest_count || null,
+    total_amount: totals.finalAmount,
+    status: "confirmed",
+    notes: notesText || null,
+    created_by: me.id,
+  };
 
-  if (be || !booking) {
-    return { ok: false, error: be?.message ?? "Failed to create booking." };
+  let booking: { id: string; booking_no: number } | null = null;
+  let be: { message: string; code?: string } | null = null;
+
+  if (hasMigration0004) {
+    const res = await supabase
+      .from("bookings")
+      .insert({
+        ...baseBookingInsert,
+        session_type: payload.session,
+        uses_floor_allocation: true,
+        hall_charges: totals.hallCharges,
+        room_charges: totals.roomCharges,
+        other_charges: totals.otherCharges,
+        subtotal_amount: totals.subtotal,
+        discount_amount: totals.discount,
+        complimentary_rooms: complimentaryRooms,
+        ac_rooms: acRooms,
+        non_ac_rooms: nonAcRooms,
+      })
+      .select("id, booking_no")
+      .single();
+    booking = res.data;
+    be = res.error;
+    // If 0004 columns are missing from bookings table, retry with base columns
+    if (be && (be.code === "PGRST204" || be.code === "42703" || be.message.includes("column"))) {
+      hasMigration0004 = false;
+    }
   }
 
-  // 4. Insert floor allocations (DB unique index prevents race-condition double booking)
-  const floorAllocRows = sessionsToBook.flatMap((sess) =>
-    floorRows.map((f) => ({
-      booking_id: booking.id,
-      floor_id: f.id,
-      event_date: payload.event_date,
-      session: sess,
-      rate: Number(f.base_rate),
-      is_confirmed: true,
-    })),
-  );
+  if (!hasMigration0004) {
+    const res = await supabase
+      .from("bookings")
+      .insert(baseBookingInsert)
+      .select("id, booking_no")
+      .single();
+    booking = res.data;
+    be = res.error;
+  }
 
-  const { error: bfe } = await supabase.from("booking_floors").insert(floorAllocRows);
-  if (bfe) {
-    // Roll back booking cleanly if concurrent session grabbed the same floor+session
-    await supabase.from("bookings").delete().eq("id", booking.id);
+  if (be || !booking) {
     return {
       ok: false,
-      error:
-        bfe.code === "23505"
-          ? "One of the selected floors was just booked for this session. Please choose another floor or session."
-          : bfe.message,
+      error: be?.code === "23P01"
+        ? "Booking conflict: this hall is already confirmed for that time slot."
+        : (be?.message ?? "Failed to create booking."),
     };
+  }
+
+  // 4. Insert floor allocations when 0004 is active (DB unique index prevents race-condition double booking)
+  if (hasMigration0004) {
+    const floorAllocRows = sessionsToBook.flatMap((sess) =>
+      floorRows.map((f) => ({
+        booking_id: booking.id,
+        floor_id: f.id,
+        event_date: payload.event_date,
+        session: sess,
+        rate: Number(f.base_rate),
+        is_confirmed: true,
+      })),
+    );
+
+    const { error: bfe } = await supabase.from("booking_floors").insert(floorAllocRows);
+    if (bfe) {
+      await supabase.from("bookings").delete().eq("id", booking.id);
+      return {
+        ok: false,
+        error:
+          bfe.code === "23505"
+            ? "One of the selected floors was just booked for this session. Please choose another floor or session."
+            : bfe.message,
+      };
+    }
   }
 
   // 5. Associate selected existing vendors (no vendor amount/commission negotiation at booking time)
@@ -358,6 +421,8 @@ export async function createStaffBookingAction(
   revalidatePath("/admin/payments");
   revalidatePath("/admin/reports");
   revalidatePath("/admin/vendors");
+  revalidatePath("/admin/expenses");
+  revalidatePath("/admin/expenses/functions");
   revalidatePath("/admin", "layout");
 
   const sessionLabel =
