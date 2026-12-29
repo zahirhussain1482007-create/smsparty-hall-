@@ -148,6 +148,8 @@ export async function updateBookingStatus(bookingId: string, status: string) {
   revalidatePath(`/admin/bookings/${bookingId}`);
   revalidatePath("/admin/bookings");
   revalidatePath("/admin/calendar");
+  revalidatePath("/admin/expenses");
+  revalidatePath("/admin/expenses/functions");
   revalidatePath("/admin");
 }
 
@@ -368,6 +370,8 @@ export async function editAdminBookingAction(payload: {
   revalidatePath("/admin/calendar");
   revalidatePath("/admin/payments");
   revalidatePath("/admin/reports");
+  revalidatePath("/admin/expenses");
+  revalidatePath("/admin/expenses/functions");
   revalidatePath("/admin");
   revalidatePath("/staff");
 
@@ -390,6 +394,8 @@ export async function deleteAdminBookingAction(bookingId: string): Promise<{ ok:
   revalidatePath("/admin/calendar");
   revalidatePath("/admin/payments");
   revalidatePath("/admin/reports");
+  revalidatePath("/admin/expenses");
+  revalidatePath("/admin/expenses/functions");
   revalidatePath("/admin");
   revalidatePath("/staff");
 

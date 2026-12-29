@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, Metric, PageHeader, btn, fmtDate, inr, tableCls } from "@/components/ui";
 import { FunctionExpensesClient, type FnExpenseRow } from "./function-expenses-client";
 
+export const dynamic = "force-dynamic";
+
 export default async function FunctionExpensesPage({ searchParams }: {
   searchParams: Promise<{ booking?: string }>;
 }) {
@@ -14,7 +16,7 @@ export default async function FunctionExpensesPage({ searchParams }: {
   const [bookingsRes, catsRes, teamsRes, allFnExpRes, allClosuresRes] = await Promise.all([
     supabase
       .from("bookings")
-      .select("id, booking_no, event_category, start_at, session_type, total_amount, status, deleted_at, customers(full_name), halls(name)")
+      .select("id, booking_no, event_category, start_at, total_amount, status, deleted_at, customers(full_name), halls(name)")
       .order("booking_no", { ascending: false }),
     supabase
       .from("expense_categories")
@@ -32,6 +34,15 @@ export default async function FunctionExpensesPage({ searchParams }: {
       .from("function_expense_closures")
       .select("booking_id, is_closed"),
   ]);
+
+  let rawBookings = bookingsRes.data;
+  if (bookingsRes.error) {
+    const fallback = await supabase
+      .from("bookings")
+      .select("id, booking_no, event_category, start_at, total_amount, status, customers(full_name), halls(name)")
+      .order("booking_no", { ascending: false });
+    rawBookings = (fallback.data ?? []).map((b) => ({ ...b, deleted_at: null }));
+  }
 
   // Aggregate total & pending function expenses per booking
   const expByBooking = new Map<string, { total: number; pending: number; count: number }>();
@@ -51,7 +62,7 @@ export default async function FunctionExpensesPage({ searchParams }: {
   }
 
   // Keep active bookings + any archived/deleted bookings that already have financial expense records
-  const bookings = (bookingsRes.data ?? []).filter(
+  const bookings = (rawBookings ?? []).filter(
     (b) => !b.deleted_at || expByBooking.has(b.id)
   );
 
@@ -239,7 +250,7 @@ export default async function FunctionExpensesPage({ searchParams }: {
                   customer_name: (selectedBooking.customers as unknown as { full_name: string } | null)?.full_name ?? "—",
                   event_category: selectedBooking.event_category,
                   event_date: selectedBooking.start_at,
-                  session: selectedBooking.session_type ?? "Full Day",
+                  session: new Date(selectedBooking.start_at).getHours() < 15 ? "morning" : "evening",
                   floors: floorText,
                   final_amount: Number(selectedBooking.total_amount),
                 }}
