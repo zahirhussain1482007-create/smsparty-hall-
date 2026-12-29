@@ -102,12 +102,13 @@ export function ConsolidatedPaymentsTable({
         <EmptyState title="No payment records found" hint="Recorded customer payments will appear here, consolidated per booking." />
       ) : (
         <div className="max-h-[460px] overflow-x-auto overflow-y-auto">
-          <table className={`${tableCls.table} min-w-[700px]`}>
+          <table className={`${tableCls.table} min-w-[880px]`}>
             <thead className="sticky top-0 z-10 bg-[#302039] text-xs uppercase tracking-wider text-white">
               <tr>
                 <th className={tableCls.th}>Transaction ID</th>
                 <th className={tableCls.th}>Customer</th>
                 <th className={tableCls.th}>Booking ID</th>
+                <th className={tableCls.th}>Payment Dates</th>
                 <th className={`${tableCls.th} text-right`}>Total Paid</th>
                 <th className={`${tableCls.th} text-right`}>Balance</th>
                 <th className={`${tableCls.th} text-center`}>Status</th>
@@ -133,6 +134,26 @@ export function ConsolidatedPaymentsTable({
                     >
                       #{r.booking_no}
                     </Link>
+                    <div className="text-[11px] text-muted">Booked: {fmtDate(r.booking_date)}</div>
+                  </td>
+                  <td className={`${tableCls.td} text-xs`}>
+                    {r.advance_date && (
+                      <div>
+                        <span className="text-muted">Adv:</span> <b className="text-plum">{fmtDate(r.advance_date)}</b>
+                      </div>
+                    )}
+                    {r.part_payment_dates.length > 0 && (
+                      <div>
+                        <span className="text-muted">Part:</span>{" "}
+                        <span className="text-plum">{r.part_payment_dates.map((d) => fmtDate(d)).join(", ")}</span>
+                      </div>
+                    )}
+                    {r.full_payment_date && (
+                      <div>
+                        <span className="text-emerald-700 font-medium">Full:</span>{" "}
+                        <b className="text-emerald-800">{fmtDate(r.full_payment_date)}</b>
+                      </div>
+                    )}
                   </td>
                   <td className={`${tableCls.td} money text-right text-base font-bold text-plum`}>
                     {inr(r.total_paid)}
@@ -190,6 +211,29 @@ export function ConsolidatedPaymentsTable({
                   style={{ color: selected.balance > 0 ? "#DC2626" : "#16834A" }}
                 >
                   {inr(selected.balance)}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-champagne/40 bg-white p-3 text-xs sm:grid-cols-4">
+              <div>
+                <span className="text-muted">Booking Date:</span>
+                <p className="font-semibold text-plum">{fmtDate(selected.booking_date)}</p>
+              </div>
+              <div>
+                <span className="text-muted">Advance Date:</span>
+                <p className="font-semibold text-plum">{selected.advance_date ? fmtDate(selected.advance_date) : "—"}</p>
+              </div>
+              <div>
+                <span className="text-muted">Part Payment Dates:</span>
+                <p className="font-semibold text-plum">
+                  {selected.part_payment_dates.length ? selected.part_payment_dates.map((d) => fmtDate(d)).join(", ") : "—"}
+                </p>
+              </div>
+              <div>
+                <span className="text-muted">Full Payment Date:</span>
+                <p className="font-semibold text-emerald-700">
+                  {selected.full_payment_date ? fmtDate(selected.full_payment_date) : "Pending"}
                 </p>
               </div>
             </div>

@@ -115,8 +115,11 @@ export function BookingDrawer({
   const [otherCharges, setOtherCharges] = useState("0");
   const [discountAmount, setDiscountAmount] = useState("0");
 
-  // 11. Advance Payment Details
+  // 11. Booking Date & Advance Payment Details
+  const todayYmd = new Date().toLocaleDateString("en-CA");
+  const [bookingDate, setBookingDate] = useState(todayYmd);
   const [advanceAmount, setAdvanceAmount] = useState("0");
+  const [advancePaymentDate, setAdvancePaymentDate] = useState(todayYmd);
   const [paymentMode, setPaymentMode] = useState("upi");
   const [paymentReference, setPaymentReference] = useState("");
   const [notes, setNotes] = useState("");
@@ -126,8 +129,6 @@ export function BookingDrawer({
   const [reminderDate, setReminderDate] = useState(initialDate);
   const [reminderTime, setReminderTime] = useState("10:00");
   const [reminderDesc, setReminderDesc] = useState("");
-
-  const todayYmd = new Date().toLocaleDateString("en-CA");
 
   // Real-time per-floor availability on selected eventDate
   const bookedMorningIds = useMemo(
@@ -259,7 +260,9 @@ export function BookingDrawer({
         non_ac_rooms: nonAcCount,
         other_charges: Number(otherCharges) || 0,
         discount_amount: isAdmin ? disc : 0,
+        booking_date: bookingDate,
         advance_amount: advNum,
+        advance_payment_date: advancePaymentDate,
         payment_mode: paymentMode,
         payment_reference: paymentReference,
         notes,
@@ -788,12 +791,22 @@ export function BookingDrawer({
             </dl>
           </fieldset>
 
-          {/* 11. Advance Payment Details */}
+          {/* 11. Booking Date & Advance Payment Details */}
           <fieldset className="space-y-3 rounded-xl border border-champagne/60 bg-ivory/40 p-4">
             <legend className="px-1 font-heading text-sm font-semibold uppercase tracking-wide text-royal">
-              9. Advance Payment Details
+              9. Booking Date &amp; Advance Payment Details
             </legend>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted">Booking Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={bookingDate}
+                  onChange={(e) => setBookingDate(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted">Advance Amount (₹)</label>
                 <input
@@ -802,6 +815,15 @@ export function BookingDrawer({
                   max={totals.finalAmount}
                   value={advanceAmount}
                   onChange={(e) => setAdvanceAmount(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted">Advance Payment Date</label>
+                <input
+                  type="date"
+                  value={advancePaymentDate}
+                  onChange={(e) => setAdvancePaymentDate(e.target.value)}
                   className={inputCls}
                 />
               </div>

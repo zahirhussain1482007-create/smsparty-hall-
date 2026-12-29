@@ -13,7 +13,7 @@ export default async function AdminPaymentsPage({ searchParams }: {
   const [bookingsRes, paymentsRes] = await Promise.all([
     supabase
       .from("bookings")
-      .select("id, booking_no, event_category, start_at, total_amount, status, customers(full_name, phone), halls(name)")
+      .select("id, booking_no, event_category, start_at, created_at, total_amount, status, customers(full_name, phone), halls(name)")
       .is("deleted_at", null)
       .order("booking_no", { ascending: false }),
     supabase
@@ -73,6 +73,7 @@ export default async function AdminPaymentsPage({ searchParams }: {
       hall_name: h?.name ?? "—",
       event_category: b.event_category,
       event_date: b.start_at,
+      booking_date: (b.created_at ?? b.start_at).slice(0, 10),
       booking_status: b.status,
       total_amount,
       advance_received,

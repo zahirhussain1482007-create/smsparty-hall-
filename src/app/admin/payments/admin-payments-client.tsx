@@ -30,6 +30,7 @@ export type AdminBookingPaymentSummary = {
   hall_name: string;
   event_category: string;
   event_date: string;
+  booking_date?: string;
   booking_status: string;
   total_amount: number;
   advance_received: number;
@@ -479,12 +480,13 @@ export function AdminPaymentsClient({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className={`${tableCls.table} min-w-[740px]`}>
+            <table className={`${tableCls.table} min-w-[900px]`}>
               <thead className="bg-[#302039] text-xs uppercase tracking-wider text-white">
                 <tr>
                   <th className={tableCls.th}>Transaction ID</th>
                   <th className={tableCls.th}>Customer</th>
                   <th className={tableCls.th}>Booking ID</th>
+                  <th className={tableCls.th}>Payment Dates</th>
                   <th className={`${tableCls.th} text-right`}>Total Paid</th>
                   <th className={`${tableCls.th} text-right`}>Balance</th>
                   <th className={`${tableCls.th} text-center`}>Status</th>
@@ -494,6 +496,14 @@ export function AdminPaymentsClient({
               <tbody className={tableCls.tbody}>
                 {historyRows.map((r) => {
                   const isExpanded = expandedId === r.booking_id;
+                  const advDate = r.items.find((i) => i.kind === "advance")?.txn_date ?? null;
+                  const partDates = r.items
+                    .filter((i) => i.kind === "subsequent" || i.kind === "adjustment")
+                    .map((i) => i.txn_date);
+                  const latestTxnDate = r.items.length ? r.items[r.items.length - 1].txn_date : null;
+                  const fullDate =
+                    r.items.find((i) => i.kind === "final")?.txn_date ??
+                    (r.balance <= 0 ? latestTxnDate : null);
                   return (
                     <Fragment key={r.booking_id}>
                       <tr
@@ -513,6 +523,28 @@ export function AdminPaymentsClient({
                             >
                               #{r.booking_no}
                             </Link>
+                          )}
+                          {r.booking_date && (
+                            <div className="text-[11px] text-muted">Booked: {fmtDate(r.booking_date)}</div>
+                          )}
+                        </td>
+                        <td className={`${tableCls.td} text-xs`}>
+                          {advDate && (
+                            <div>
+                              <span className="text-muted">Adv:</span> <b className="text-plum">{fmtDate(advDate)}</b>
+                            </div>
+                          )}
+                          {partDates.length > 0 && (
+                            <div>
+                              <span className="text-muted">Part:</span>{" "}
+                              <span className="text-plum">{partDates.map((d) => fmtDate(d)).join(", ")}</span>
+                            </div>
+                          )}
+                          {fullDate && (
+                            <div>
+                              <span className="font-medium text-emerald-700">Full:</span>{" "}
+                              <b className="text-emerald-800">{fmtDate(fullDate)}</b>
+                            </div>
                           )}
                         </td>
                         <td className={`${tableCls.td} money text-right text-base font-bold text-plum`}>
@@ -534,7 +566,25 @@ export function AdminPaymentsClient({
 
                       {isExpanded && (
                         <tr className="bg-ivory/70">
-                          <td colSpan={7} className="px-6 py-4">
+                          <td colSpan={8} className="px-6 py-4">
+                            <div className="mb-3 grid gap-3 rounded-lg border border-champagne/50 bg-white p-3.5 text-xs sm:grid-cols-4">
+                              <div>
+                                <span className="text-muted">Booking Date:</span>{" "}
+                                <b className="text-plum">{r.booking_date ? fmtDate(r.booking_date) : fmtDate(r.event_date)}</b>
+                              </div>
+                              <div>
+                                <span className="text-muted">Advance Date:</span>{" "}
+                                <b className="text-plum">{advDate ? fmtDate(advDate) : "—"}</b>
+                              </div>
+                              <div>
+                                <span className="text-muted">Part Payment Dates:</span>{" "}
+                                <b className="text-plum">{partDates.length ? partDates.map((d) => fmtDate(d)).join(", ") : "—"}</b>
+                              </div>
+                              <div>
+                                <span className="text-muted">Full Payment Date:</span>{" "}
+                                <b className="text-emerald-700">{fullDate ? fmtDate(fullDate) : "Pending"}</b>
+                              </div>
+                            </div>
                             <div className="mb-3 grid gap-3 rounded-lg border border-champagne/50 bg-white p-3.5 text-xs sm:grid-cols-3">
                               <div>
                                 <span className="text-muted">Total Booking Amount:</span>{" "}

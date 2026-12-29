@@ -31,7 +31,9 @@ export type StaffBookingPayload = {
   non_ac_rooms: number;
   other_charges?: number;
   discount_amount?: number;
+  booking_date?: string;
   advance_amount: number;
+  advance_payment_date?: string;
   payment_mode: string;
   payment_reference?: string;
   notes?: string;
@@ -260,6 +262,7 @@ export async function createStaffBookingAction(
     status: "confirmed",
     notes: notesText || null,
     created_by: me.id,
+    ...(payload.booking_date ? { created_at: new Date(`${payload.booking_date}T09:00:00`).toISOString() } : {}),
   };
 
   let booking: { id: string; booking_no: number } | null = null;
@@ -375,7 +378,7 @@ export async function createStaffBookingAction(
       p_kind: "advance",
       p_amount: advanceAmount,
       p_mode: payload.payment_mode || "upi",
-      p_txn_date: new Date().toISOString().slice(0, 10),
+      p_txn_date: payload.advance_payment_date || new Date().toISOString().slice(0, 10),
       p_reference: payload.payment_reference?.trim() || null,
       p_notes: "Initial advance on booking confirmation",
     });

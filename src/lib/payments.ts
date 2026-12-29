@@ -16,11 +16,15 @@ export type ConsolidatedPaymentRow = {
   txn_id: string;
   customer_name: string;
   event_date: string;
+  booking_date: string;
   total_booking_amount: number;
   total_paid: number;
   balance: number;
   status: "Pending" | "Fully Paid" | "Overpaid (Admin Review)";
   latest_txn_date: string;
+  advance_date: string | null;
+  part_payment_dates: string[];
+  full_payment_date: string | null;
   items: RawPaymentRow[];
 };
 
@@ -29,6 +33,7 @@ export function buildConsolidatedPayments(
     id: string;
     booking_no: number;
     start_at: string;
+    created_at?: string | null;
     total_amount: number;
     customer_name: string;
   }[],
@@ -57,6 +62,13 @@ export function buildConsolidatedPayments(
 
     const firstTxnNo = items[0].txn_no;
     const latestDate = items.reduce((max, p) => (p.txn_date > max ? p.txn_date : max), items[0].txn_date);
+    const advanceDate = items.find((p) => p.kind === "advance")?.txn_date ?? null;
+    const partPaymentDates = items
+      .filter((p) => p.kind === "subsequent" || p.kind === "adjustment")
+      .map((p) => p.txn_date);
+    const finalTxn = items.find((p) => p.kind === "final");
+    const fullPaymentDate =
+      finalTxn?.txn_date ?? (balance <= 0 ? latestDate : null);
 
     rows.push({
       booking_id: b.id,
@@ -64,11 +76,15 @@ export function buildConsolidatedPayments(
       txn_id: `TXN-${firstTxnNo}`,
       customer_name: b.customer_name,
       event_date: b.start_at,
+      booking_date: (b.created_at ?? b.start_at).slice(0, 10),
       total_booking_amount: totalBooking,
       total_paid: totalPaid,
       balance,
       status,
       latest_txn_date: latestDate,
+      advance_date: advanceDate,
+      part_payment_dates: partPaymentDates,
+      full_payment_date: fullPaymentDate,
       items,
     });
   }
