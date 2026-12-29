@@ -14,8 +14,8 @@ export type RoomPricingConfig = {
 
 export const DEFAULT_FLOORS: FloorConfig[] = [
   { id: "ground", code: "ground", name: "Ground Floor", base_rate: 16500, sort_order: 1 },
-  { id: "first", code: "first", name: "First Floor", base_rate: 22000, sort_order: 2 },
-  { id: "second", code: "second", name: "Second Floor", base_rate: 22000, sort_order: 3 },
+  { id: "first", code: "first", name: "First Floor", base_rate: 11000, sort_order: 2 },
+  { id: "second", code: "second", name: "Second Floor", base_rate: 11000, sort_order: 3 },
   { id: "third", code: "third", name: "Third Floor", base_rate: 10000, sort_order: 4 },
 ];
 

@@ -517,7 +517,7 @@ export function BookingDrawer({
               </button>
             )}
             <p className="text-[11px] text-muted">
-              Note: First Floor &amp; Second Floor are coupled and always booked together. Booking all floors grants 2 complimentary rooms.
+              Note: First Floor &amp; Second Floor are coupled and always booked together for ₹22,000 total (₹11,000 each). Booking all floors grants 2 complimentary rooms.
             </p>
           </fieldset>
 
