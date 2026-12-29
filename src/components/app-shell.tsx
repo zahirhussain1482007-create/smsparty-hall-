@@ -16,12 +16,13 @@ import {
   Menu,
   MessageSquarePlus,
   PanelLeft,
+  Receipt,
   Search,
   Settings,
   Store,
   X,
 } from "lucide-react";
-import { NAV } from "@/lib/constants";
+import { EXPENSE_SUBNAV, NAV } from "@/lib/constants";
 import { signOut } from "@/app/login/actions";
 import { markNotificationRead } from "@/app/admin/tasks/actions";
 import { RealtimeSync } from "@/components/realtime-sync";
@@ -32,6 +33,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   IndianRupee,
   LayoutDashboard,
   MessageSquarePlus,
+  Receipt,
   Store,
 };
 const Icon = ({ name, className }: { name: string; className?: string }) => {
@@ -100,21 +102,44 @@ export function AppShell({
         <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Admin navigation">
           {NAV.map((n) => {
             const on = active(n.href);
+            const isExpenses = n.href === "/admin/expenses";
             return (
-              <Link
-                key={n.href}
-                href={n.href}
-                title={n.label}
-                className={clsx(
-                  "flex items-center gap-3 rounded-lg border-l-[3px] px-3 py-2.5 text-sm font-medium transition-colors",
-                  on
-                    ? "border-[#D6B875] bg-white/10 text-white"
-                    : "border-transparent text-white/75 hover:bg-white/10 hover:text-white",
+              <div key={n.href}>
+                <Link
+                  href={n.href}
+                  title={n.label}
+                  className={clsx(
+                    "flex items-center gap-3 rounded-lg border-l-[3px] px-3 py-2.5 text-sm font-medium transition-colors",
+                    on
+                      ? "border-[#D6B875] bg-white/10 text-white"
+                      : "border-transparent text-white/75 hover:bg-white/10 hover:text-white",
+                  )}
+                >
+                  <Icon name={n.icon} className="h-[18px] w-[18px] shrink-0" />
+                  {!collapsed && <span className="truncate">{n.label}</span>}
+                </Link>
+                {isExpenses && !collapsed && (
+                  <div className="ml-6 mt-1 space-y-0.5 border-l border-white/15 pl-3">
+                    {EXPENSE_SUBNAV.map((sub) => {
+                      const subOn = path === sub.href;
+                      return (
+                        <Link
+                          key={sub.href}
+                          href={sub.href}
+                          className={clsx(
+                            "block rounded-md px-2.5 py-1.5 text-xs transition-colors",
+                            subOn
+                              ? "bg-white/10 font-semibold text-[#D6B875]"
+                              : "text-white/65 hover:bg-white/5 hover:text-white",
+                          )}
+                        >
+                          {sub.label}
+                        </Link>
+                      );
+                    })}
+                  </div>
                 )}
-              >
-                <Icon name={n.icon} className="h-[18px] w-[18px] shrink-0" />
-                {!collapsed && <span className="truncate">{n.label}</span>}
-              </Link>
+              </div>
             );
           })}
         </nav>

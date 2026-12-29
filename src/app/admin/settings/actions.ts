@@ -58,12 +58,27 @@ export async function updateAppSettings(formData: FormData) {
   const setup_buffer_minutes = Math.max(0, Number(formData.get("setup_buffer_minutes")) || 0);
   const cleanup_buffer_minutes = Math.max(0, Number(formData.get("cleanup_buffer_minutes")) || 0);
   const receipt_prefix = String(formData.get("receipt_prefix") ?? "SMS-RC").trim() || "SMS-RC";
+  const ac_room_price = Math.max(0, Number(formData.get("ac_room_price")) || 1500);
+  const non_ac_room_price = Math.max(0, Number(formData.get("non_ac_room_price")) || 1000);
 
   await supabase
     .from("app_settings")
-    .update({ hold_expiry_hours, setup_buffer_minutes, cleanup_buffer_minutes, receipt_prefix })
+    .update({ hold_expiry_hours, setup_buffer_minutes, cleanup_buffer_minutes, receipt_prefix, ac_room_price, non_ac_room_price })
     .eq("id", true);
   revalidatePath("/admin/settings");
+  revalidatePath("/admin/calendar");
+}
+
+export async function updateFloorRate(formData: FormData) {
+  await requireAdmin();
+  const id = String(formData.get("id") ?? "");
+  const base_rate = Math.max(0, Number(formData.get("base_rate")) || 0);
+  if (!id) return;
+  const supabase = await createClient();
+  await supabase.from("floors").update({ base_rate }).eq("id", id);
+  revalidatePath("/admin/settings");
+  revalidatePath("/admin/calendar");
+  revalidatePath("/staff");
 }
 
 export async function updateUserProfile(formData: FormData) {

@@ -157,3 +157,66 @@ export async function recordCommissionPayment(formData: FormData) {
   revalidatePath("/admin/vendors");
   revalidatePath("/admin");
 }
+
+export async function saveVendorAgreement(formData: FormData) {
+  await requireAdmin();
+  const supabase = await createClient();
+
+  const id = String(formData.get("id") ?? "");
+  const vendor_id = String(formData.get("vendor_id") ?? "");
+  const booking_id = String(formData.get("booking_id") ?? "");
+  const agreed_vendor_amount = Math.max(0, Number(formData.get("agreed_vendor_amount")) || 0);
+  const commission_pct = formData.get("commission_pct") ? Number(formData.get("commission_pct")) : null;
+  let commission_amount = Math.max(0, Number(formData.get("commission_amount")) || 0);
+  if (commission_pct != null && commission_pct > 0 && commission_amount === 0) {
+    commission_amount = Math.round(((agreed_vendor_amount * commission_pct) / 100) * 100) / 100;
+  }
+  const vendor_paid_amount = Math.max(0, Number(formData.get("vendor_paid_amount")) || 0);
+  const commission_received_amount = Math.max(0, Number(formData.get("commission_received_amount")) || 0);
+  const commission_status = String(formData.get("commission_status") ?? "pending");
+  const payment_status = String(formData.get("payment_status") ?? "pending");
+  const notes = String(formData.get("notes") ?? "").trim() || null;
+
+  if (id) {
+    await supabase
+      .from("vendor_agreements")
+      .update({
+        agreed_vendor_amount,
+        commission_amount,
+        commission_pct,
+        vendor_paid_amount,
+        commission_received_amount,
+        commission_status,
+        payment_status,
+        notes,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id);
+  } else if (vendor_id && booking_id) {
+    const [{ data: b }, { data: v }] = await Promise.all([
+      supabase.from("bookings").select("customer_id").eq("id", booking_id).maybeSingle(),
+      supabase.from("vendors").select("category").eq("id", vendor_id).maybeSingle(),
+    ]);
+    if (!b || !v) return;
+    await supabase.from("vendor_agreements").upsert(
+      {
+        vendor_id,
+        booking_id,
+        customer_id: b.customer_id,
+        service_category: v.category,
+        agreed_vendor_amount,
+        commission_amount,
+        commission_pct,
+        vendor_paid_amount,
+        commission_received_amount,
+        commission_status,
+        payment_status,
+        notes,
+      },
+      { onConflict: "vendor_id,booking_id" },
+    );
+  }
+
+  revalidatePath("/admin/vendors");
+  revalidatePath("/admin");
+}

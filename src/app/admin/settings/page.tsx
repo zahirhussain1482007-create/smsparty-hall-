@@ -1,17 +1,18 @@
 import { createClient } from "@/lib/supabase/server";
 import { requireStaff } from "@/lib/auth";
 import { Card, EmptyState, PageHeader, btn, inputCls, inr } from "@/components/ui";
-import { saveHall, savePackage, toggleHall, togglePackage, updateAppSettings, updateUserProfile, createUserAccount, removeUserAccount } from "./actions";
+import { saveHall, savePackage, toggleHall, togglePackage, updateAppSettings, updateFloorRate, updateUserProfile, createUserAccount, removeUserAccount } from "./actions";
 
 export default async function SettingsPage() {
   const me = await requireStaff();
   const supabase = await createClient();
 
-  const [halls, packages, settings, profiles] = await Promise.all([
+  const [halls, packages, settings, profiles, floorsRes] = await Promise.all([
     supabase.from("halls").select("*").is("deleted_at", null).order("created_at"),
     supabase.from("packages").select("*").is("deleted_at", null).order("created_at"),
     supabase.from("app_settings").select("*").eq("id", true).maybeSingle(),
     supabase.from("profiles").select("id, full_name, role, is_active, created_at").order("created_at"),
+    supabase.from("floors").select("*").order("sort_order"),
   ]);
 
   const s = settings.data;
@@ -96,8 +97,35 @@ export default async function SettingsPage() {
                 <label className="mb-1 block text-xs font-medium text-muted">Cleanup buffer (minutes)</label>
                 <input name="cleanup_buffer_minutes" type="number" min={0} defaultValue={s?.cleanup_buffer_minutes ?? 60} className={inputCls} />
               </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted">Additional AC Room Rate (₹)</label>
+                <input name="ac_room_price" type="number" min={0} defaultValue={s?.ac_room_price ?? 1500} className={inputCls} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted">Additional Non-AC Room Rate (₹)</label>
+                <input name="non_ac_room_price" type="number" min={0} defaultValue={s?.non_ac_room_price ?? 1000} className={inputCls} />
+              </div>
               <button className={`${btn.royal} sm:col-span-2`}>Save Rules</button>
             </form>
+          )}
+        </Card>
+
+        <Card title="Floor Fixed Pricing (Per Session)">
+          {floorsRes.data?.length ? (
+            <ul className="divide-y divide-champagne/40">
+              {floorsRes.data.map((f) => (
+                <li key={f.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="font-medium text-plum">{f.name}</span>
+                  <form action={updateFloorRate} className="flex items-center gap-2">
+                    <input type="hidden" name="id" value={f.id} />
+                    <input name="base_rate" type="number" min={0} defaultValue={f.base_rate} className={`${inputCls} w-28 py-1 text-xs`} />
+                    <button className={`${btn.secondary} py-1 text-xs`}>Update</button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState title="No floors found" hint="Run migration 0004_master_booking_workflow.sql to initialize the 4 floors." />
           )}
         </Card>
 

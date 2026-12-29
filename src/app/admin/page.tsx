@@ -33,6 +33,7 @@ export default async function AdminDashboardPage() {
     paymentsRes,
     commissionsRes,
     commPaymentsRes,
+    vendorAgreementsRes,
     upcomingRes,
   ] = await Promise.all([
     supabase.from("enquiries").select("id", { count: "exact", head: true }).is("deleted_at", null),
@@ -54,6 +55,7 @@ export default async function AdminDashboardPage() {
       .order("txn_no", { ascending: true }),
     supabase.from("vendor_commissions").select("id, expected_amount, status").neq("status", "cancelled"),
     supabase.from("vendor_commission_payments").select("commission_id, amount, received_on"),
+    supabase.from("vendor_agreements").select("commission_amount, commission_received_amount, commission_status").neq("commission_status", "cancelled"),
     supabase
       .from("bookings")
       .select("id, booking_no, event_category, start_at, end_at, status, customers(full_name), halls(name)")
@@ -140,8 +142,12 @@ export default async function AdminDashboardPage() {
     })),
   );
 
-  const totalCommission = (commissionsRes.data ?? []).reduce((s, c) => s + Number(c.expected_amount ?? 0), 0);
-  const totalCommissionPaid = (commPaymentsRes.data ?? []).reduce((s, p) => s + Number(p.amount), 0);
+  const totalCommission =
+    (commissionsRes.data ?? []).reduce((s, c) => s + Number(c.expected_amount ?? 0), 0) +
+    (vendorAgreementsRes.data ?? []).reduce((s, a) => s + Number(a.commission_amount ?? 0), 0);
+  const totalCommissionPaid =
+    (commPaymentsRes.data ?? []).reduce((s, p) => s + Number(p.amount), 0) +
+    (vendorAgreementsRes.data ?? []).reduce((s, a) => s + Number(a.commission_received_amount ?? 0), 0);
   const totalCommissionPending = Math.max(totalCommission - totalCommissionPaid, 0);
 
   // Monthly Revenue Analysis (Jan–Dec real aggregates)

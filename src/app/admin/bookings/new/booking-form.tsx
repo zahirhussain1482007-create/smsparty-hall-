@@ -65,7 +65,7 @@ export function BookingForm({
 
         <div>
           <label className="mb-1 block text-sm font-medium">Event date *</label>
-          <input name="event_date" type="date" required defaultValue={prefill?.event_date ?? ""} className={inputCls} />
+          <input name="event_date" type="date" required min={new Date().toLocaleDateString("en-CA")} defaultValue={prefill?.event_date ?? ""} className={inputCls} />
         </div>
 
         <div className="grid grid-cols-2 gap-2">

@@ -1,40 +1,65 @@
+import Link from "next/link";
+import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { Card, EmptyState, PageHeader, btn, inputCls, inr, tableCls } from "@/components/ui";
+import { Card, EmptyState, Metric, PageHeader, btn, inputCls, inr, tableCls } from "@/components/ui";
 import { VENDOR_CATEGORIES } from "@/lib/constants";
-import { createVendor, toggleVendorActive } from "./actions";
+import { createVendor, saveVendorAgreement, toggleVendorActive } from "./actions";
 
-export default async function VendorsPage() {
+export default async function VendorsPage({ searchParams }: {
+  searchParams: Promise<{ vendor?: string }>;
+}) {
+  await requireAdmin();
+  const sp = await searchParams;
   const supabase = await createClient();
-  const [vendorsRes, refsRes, commsRes, commPaysRes] = await Promise.all([
+
+  const [vendorsRes, agreementsRes, bookingsRes] = await Promise.all([
     supabase.from("vendors").select("*").is("deleted_at", null).order("name"),
-    supabase.from("vendor_referrals").select("id, vendor_id"),
-    supabase.from("vendor_commissions").select("id, referral_id, expected_amount, status"),
-    supabase.from("vendor_commission_payments").select("commission_id, amount"),
+    supabase
+      .from("vendor_agreements")
+      .select("*, vendors(name, category), bookings(booking_no), customers(full_name)")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("bookings")
+      .select("id, booking_no, customers(full_name)")
+      .is("deleted_at", null)
+      .neq("status", "cancelled")
+      .order("booking_no", { ascending: false }),
   ]);
 
-  const refVendor = new Map((refsRes.data ?? []).map((r) => [r.id, r.vendor_id]));
-  const refCount = new Map<string, number>();
-  (refsRes.data ?? []).forEach((r) => refCount.set(r.vendor_id, (refCount.get(r.vendor_id) ?? 0) + 1));
+  const vendors = vendorsRes.data ?? [];
+  const agreements = agreementsRes.data ?? [];
+  const selectedVendorId = sp.vendor || "";
+  const visibleAgreements = selectedVendorId
+    ? agreements.filter((a) => a.vendor_id === selectedVendorId)
+    : agreements;
 
-  const paidByComm = new Map<string, number>();
-  (commPaysRes.data ?? []).forEach((p) => paidByComm.set(p.commission_id, (paidByComm.get(p.commission_id) ?? 0) + Number(p.amount)));
-
-  const earnedByVendor = new Map<string, number>();
-  const pendingByVendor = new Map<string, number>();
-  (commsRes.data ?? []).forEach((c) => {
-    const vid = refVendor.get(c.referral_id);
-    if (!vid || c.status === "cancelled") return;
-    const paid = paidByComm.get(c.id) ?? 0;
-    const exp = Number(c.expected_amount ?? 0);
-    earnedByVendor.set(vid, (earnedByVendor.get(vid) ?? 0) + paid);
-    pendingByVendor.set(vid, (pendingByVendor.get(vid) ?? 0) + Math.max(exp - paid, 0));
-  });
+  const totalVendorAmount = visibleAgreements.reduce((s, a) => s + Number(a.agreed_vendor_amount), 0);
+  const totalCommission = visibleAgreements.reduce((s, a) => s + Number(a.commission_amount), 0);
+  const vendorAmountPaid = visibleAgreements.reduce((s, a) => s + Number(a.vendor_paid_amount), 0);
+  const netPayableTotal = visibleAgreements.reduce((s, a) => s + Number(a.net_vendor_payable), 0);
+  const vendorAmountPending = Math.max(netPayableTotal - vendorAmountPaid, 0);
+  const commissionReceived = visibleAgreements.reduce((s, a) => s + Number(a.commission_received_amount), 0);
+  const commissionPending = Math.max(totalCommission - commissionReceived, 0);
 
   return (
-    <>
-      <PageHeader title="Vendors" subtitle="External service partners and commission agreements." />
+    <div className="space-y-6">
+      <PageHeader
+        title="Vendors & Financial Management"
+        subtitle="Register vendors once, then manage per-booking agreed amounts, net vendor payable, and commissions separately from customer revenue."
+      />
+
+      {/* Vendor Financial Overview */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+        <Metric label="Total Vendor Amount" value={inr(totalVendorAmount)} />
+        <Metric label="Total Commission" value={inr(totalCommission)} />
+        <Metric label="Vendor Amount Paid" value={inr(vendorAmountPaid)} />
+        <Metric label="Vendor Pending" value={inr(vendorAmountPending)} />
+        <Metric label="Commission Received" value={inr(commissionReceived)} />
+        <Metric label="Commission Pending" value={inr(commissionPending)} />
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-3">
-        <Card title="Add Vendor">
+        <Card title="Register New Vendor">
           <form action={createVendor} className="space-y-3">
             <input name="name" placeholder="Vendor / business name *" required className={inputCls} />
             <select name="category" required className={inputCls}>
@@ -46,47 +71,44 @@ export default async function VendorsPage() {
               <input name="email" type="email" placeholder="Email" className={inputCls} />
             </div>
             <input name="address" placeholder="Address" className={inputCls} />
-            <div className="grid grid-cols-3 gap-2">
-              <select name="commission_type" defaultValue="percentage" className={inputCls}>
-                <option value="percentage">% Rate</option>
-                <option value="fixed">Fixed ₹</option>
-                <option value="none">None</option>
-              </select>
-              <input name="commission_rate" type="number" step="0.1" min={0} max={100} placeholder="Rate %" className={inputCls} />
-              <input name="commission_fixed" type="number" min={0} placeholder="Fixed ₹" className={inputCls} />
-            </div>
-            <input name="commission_agreement" placeholder="Agreement terms" className={inputCls} />
             <textarea name="notes" rows={2} placeholder="Internal notes" className={inputCls} />
             <button className={`${btn.primary} w-full`}>Save Vendor</button>
           </form>
         </Card>
 
-        <Card title="Registered Vendors" className="overflow-hidden !p-0 lg:col-span-2">
-          {!vendorsRes.data?.length ? (
-            <EmptyState title="No vendors yet" hint="Add decoration, photography, catering, or lighting partners on the left." />
+        <Card title="Registered Vendors (Select to Filter Financials)" className="overflow-hidden !p-0 lg:col-span-2">
+          {!vendors.length ? (
+            <EmptyState title="No vendors yet" hint="Register decoration, photography, catering, or lighting partners on the left." />
           ) : (
             <div className="overflow-x-auto">
-              <table className={`${tableCls.table} min-w-[640px]`}>
+              <table className={`${tableCls.table} min-w-[600px]`}>
                 <thead className={tableCls.thead}>
                   <tr>
-                    {["Vendor", "Category", "Contact", "Referrals", "Earned", "Pending", "Status"].map((h) => (
-                      <th key={h} className={tableCls.th}>{h}</th>
-                    ))}
+                    <th className={tableCls.th}>Vendor</th>
+                    <th className={tableCls.th}>Category</th>
+                    <th className={tableCls.th}>Contact</th>
+                    <th className={tableCls.th}>Financials</th>
+                    <th className={tableCls.th}>Status</th>
                   </tr>
                 </thead>
                 <tbody className={tableCls.tbody}>
-                  {vendorsRes.data.map((v) => (
+                  {vendors.map((v) => (
                     <tr key={v.id} className={tableCls.tr}>
-                      <td className="px-4 py-3 font-medium">{v.name}</td>
-                      <td className="px-4 py-3 capitalize">{v.category.replace("_", " ")}</td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className={`${tableCls.td} font-medium text-plum`}>{v.name}</td>
+                      <td className={`${tableCls.td} capitalize`}>{v.category.replace("_", " ")}</td>
+                      <td className={`${tableCls.td} text-xs`}>
                         {v.contact_person || "—"}
                         {v.phone && <span className="block text-muted">{v.phone}</span>}
                       </td>
-                      <td className="px-4 py-3">{refCount.get(v.id) ?? 0}</td>
-                      <td className="money px-4 py-3 text-success">{inr(earnedByVendor.get(v.id) ?? 0)}</td>
-                      <td className="money px-4 py-3">{inr(pendingByVendor.get(v.id) ?? 0)}</td>
-                      <td className="px-4 py-3">
+                      <td className={tableCls.td}>
+                        <Link
+                          href={selectedVendorId === v.id ? "/admin/vendors" : `/admin/vendors?vendor=${v.id}`}
+                          className="text-xs font-semibold text-royal hover:underline"
+                        >
+                          {selectedVendorId === v.id ? "Showing (Reset)" : "View Financials"}
+                        </Link>
+                      </td>
+                      <td className={tableCls.td}>
                         <form action={toggleVendorActive.bind(null, v.id, v.is_active)}>
                           <button className={v.is_active ? "rounded-full bg-success/15 px-2.5 py-0.5 text-xs text-success" : "rounded-full bg-plum/10 px-2.5 py-0.5 text-xs text-muted"}>
                             {v.is_active ? "Active" : "Inactive"}
@@ -101,6 +123,108 @@ export default async function VendorsPage() {
           )}
         </Card>
       </div>
-    </>
+
+      {/* Add New Vendor Financial Agreement */}
+      <Card title="Record / Link Vendor Financial Agreement">
+        {!vendors.length || !bookingsRes.data?.length ? (
+          <EmptyState title="Vendors and bookings required" hint="Once bookings and vendors exist, record agreed vendor amounts and commissions here." />
+        ) : (
+          <form action={saveVendorAgreement} className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <select name="vendor_id" required defaultValue={selectedVendorId} className={inputCls}>
+              <option value="" disabled>Select Vendor *</option>
+              {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+            <select name="booking_id" required className={inputCls}>
+              <option value="" disabled>Select Booking *</option>
+              {bookingsRes.data.map((b) => (
+                <option key={b.id} value={b.id}>
+                  #{b.booking_no} {(b.customers as unknown as { full_name: string } | null)?.full_name}
+                </option>
+              ))}
+            </select>
+            <input name="agreed_vendor_amount" type="number" min={0} placeholder="Agreed Vendor ₹" required className={inputCls} />
+            <input name="commission_amount" type="number" min={0} placeholder="Commission ₹" className={inputCls} />
+            <input name="commission_pct" type="number" step="0.1" min={0} max={100} placeholder="Or Comm %" className={inputCls} />
+            <button className={btn.primary}>Save Agreement</button>
+          </form>
+        )}
+      </Card>
+
+      {/* Individual Vendor Agreements & Settlements */}
+      <Card title="Vendor Booking Agreements & Settlements">
+        {!visibleAgreements.length ? (
+          <EmptyState title="No vendor agreements yet" hint="Vendors selected during booking or linked above will appear here." />
+        ) : (
+          <div className="space-y-4">
+            {visibleAgreements.map((a) => {
+              const v = a.vendors as unknown as { name: string; category: string } | null;
+              const b = a.bookings as unknown as { booking_no: number } | null;
+              const c = a.customers as unknown as { full_name: string } | null;
+              return (
+                <form key={a.id} action={saveVendorAgreement} className="rounded-xl border border-champagne/60 bg-ivory/40 p-4">
+                  <input type="hidden" name="id" value={a.id} />
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-champagne/40 pb-2">
+                    <div>
+                      <p className="font-heading text-base font-semibold text-plum">
+                        {v?.name} <span className="text-xs font-normal capitalize text-muted">({v?.category.replace("_", " ")})</span>
+                      </p>
+                      <p className="text-xs text-muted">
+                        Customer: <b>{c?.full_name}</b> · Booking <b>#{b?.booking_no}</b>
+                      </p>
+                    </div>
+                    <div className="flex gap-4 text-xs">
+                      <span>Agreed: <b className="money">{inr(Number(a.agreed_vendor_amount))}</b></span>
+                      <span>Commission: <b className="money text-royal">{inr(Number(a.commission_amount))}</b></span>
+                      <span>Net Vendor Payable: <b className="money text-emerald-800">{inr(Number(a.net_vendor_payable))}</b></span>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-muted">Agreed Vendor ₹</label>
+                      <input name="agreed_vendor_amount" type="number" min={0} defaultValue={a.agreed_vendor_amount} className={`${inputCls} py-1 text-xs`} />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-muted">Commission ₹</label>
+                      <input name="commission_amount" type="number" min={0} defaultValue={a.commission_amount} className={`${inputCls} py-1 text-xs`} />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-muted">Vendor Paid ₹</label>
+                      <input name="vendor_paid_amount" type="number" min={0} defaultValue={a.vendor_paid_amount} className={`${inputCls} py-1 text-xs`} />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-muted">Comm. Received ₹</label>
+                      <input name="commission_received_amount" type="number" min={0} defaultValue={a.commission_received_amount} className={`${inputCls} py-1 text-xs`} />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-muted">Vendor Pay Status</label>
+                      <select name="payment_status" defaultValue={a.payment_status} className={`${inputCls} py-1 text-xs`}>
+                        <option value="pending">Pending</option>
+                        <option value="partially_paid">Partially Paid</option>
+                        <option value="paid">Paid</option>
+                        <option value="cancelled">Cancelled</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-muted">Comm. Status</label>
+                      <select name="commission_status" defaultValue={a.commission_status} className={`${inputCls} py-1 text-xs`}>
+                        <option value="pending">Pending</option>
+                        <option value="partially_received">Partially Received</option>
+                        <option value="received">Received</option>
+                        <option value="disputed">Disputed</option>
+                        <option value="cancelled">Cancelled</option>
+                      </select>
+                    </div>
+                    <div className="flex items-end">
+                      <button className={`${btn.royal} w-full py-1.5 text-xs`}>Update</button>
+                    </div>
+                  </div>
+                </form>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }

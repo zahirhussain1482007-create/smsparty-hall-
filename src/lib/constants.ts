@@ -61,7 +61,7 @@ export const COMMISSION_STATUSES = [
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number][0];
 
 export const EVENT_TYPES = [
-  "Wedding", "Reception", "Engagement", "Birthday", "Anniversary",
+  "Wedding", "Marriage", "Reception", "Engagement", "Birthday", "Anniversary",
   "Baby shower", "Corporate event", "Other",
 ];
 export const ENQUIRY_SOURCES = [
@@ -75,5 +75,14 @@ export const NAV = [
   { href: "/admin/enquiries", label: "Enquiries", icon: "MessageSquarePlus" },
   { href: "/admin/payments", label: "Payments", icon: "IndianRupee" },
   { href: "/admin/vendors", label: "Vendors", icon: "Store" },
+  { href: "/admin/expenses", label: "Expenses", icon: "Receipt" },
   { href: "/admin/reports", label: "Reports", icon: "BarChart3" },
+] as const;
+
+export const EXPENSE_SUBNAV = [
+  { href: "/admin/expenses", label: "Expense Dashboard" },
+  { href: "/admin/expenses/functions", label: "Function Expenses" },
+  { href: "/admin/expenses/salaries", label: "Salary Management" },
+  { href: "/admin/expenses/monthly", label: "Other Monthly Expenses" },
+  { href: "/admin/expenses/setup", label: "Categories & Teams" },
 ] as const;

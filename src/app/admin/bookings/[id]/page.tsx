@@ -1,23 +1,23 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { clsx } from "clsx";
+import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, PageHeader, btn, fmtDate, inr } from "@/components/ui";
-import { BOOKING_STATUSES, BOOKING_STYLE, type BookingStatus } from "@/lib/constants";
-import { updateBookingStatus } from "../actions";
+import { BOOKING_STYLE, type BookingStatus } from "@/lib/constants";
+import { DEFAULT_FLOORS, DEFAULT_ROOM_PRICING, derivePaymentStatus, type BookingSession } from "@/lib/booking-pricing";
+import { BookingEditDeleteClient } from "./edit-delete-client";
 
 export default async function BookingDetailPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ err?: string }>;
 }) {
+  await requireAdmin();
   const { id } = await params;
-  const { err } = await searchParams;
   const supabase = await createClient();
 
-  const [bRes, balRes, payRes, assignRes] = await Promise.all([
+  const [bRes, balRes, payRes, assignRes, bFloorsRes, bRecRes, floorsRes, settingsRes, vendorsRes] = await Promise.all([
     supabase
       .from("bookings")
       .select("*, customers(id, full_name, phone, email), halls(name, capacity), packages(name)")
@@ -34,6 +34,11 @@ export default async function BookingDetailPage({
       .from("vendor_assignments")
       .select("id, requirements, progress, vendors(id, name, category)")
       .eq("booking_id", id),
+    supabase.from("booking_floors").select("floor_id, session, rate, floors(name)").eq("booking_id", id),
+    supabase.from("booking_receipts").select("id, receipt_no").eq("booking_id", id).maybeSingle(),
+    supabase.from("floors").select("id, code, name, base_rate, sort_order").eq("is_active", true).order("sort_order"),
+    supabase.from("app_settings").select("ac_room_price, non_ac_room_price, two_room_event_types").eq("id", true).maybeSingle(),
+    supabase.from("vendors").select("id, name, category").eq("is_active", true).is("deleted_at", null).order("name"),
   ]);
 
   const b = bRes.data;
@@ -41,33 +46,76 @@ export default async function BookingDetailPage({
 
   const c = b.customers as unknown as { id: string; full_name: string; phone: string; email: string | null };
   const h = b.halls as unknown as { name: string; capacity: number | null };
-  const pkg = b.packages as unknown as { name: string } | null;
   const net = Number(balRes.data?.net_received ?? 0);
-  const pending = Number(balRes.data?.pending_balance ?? b.total_amount);
+  const finalAmount = Number(b.total_amount);
+  const pending = Math.max(Number(balRes.data?.pending_balance ?? finalAmount), 0);
+  const payStatus = derivePaymentStatus(finalAmount, net);
+
+  const floorIds = Array.from(new Set((bFloorsRes.data ?? []).map((f) => f.floor_id)));
+  const floorNames = Array.from(
+    new Set((bFloorsRes.data ?? []).map((f) => (f.floors as unknown as { name: string } | null)?.name).filter(Boolean)),
+  );
+  const floors = floorsRes.data?.length
+    ? floorsRes.data.map((f) => ({ ...f, base_rate: Number(f.base_rate) }))
+    : DEFAULT_FLOORS;
+  const roomPricing = settingsRes.data
+    ? {
+        ac_room_price: Number(settingsRes.data.ac_room_price ?? DEFAULT_ROOM_PRICING.ac_room_price),
+        non_ac_room_price: Number(settingsRes.data.non_ac_room_price ?? DEFAULT_ROOM_PRICING.non_ac_room_price),
+        two_room_event_types: settingsRes.data.two_room_event_types ?? DEFAULT_ROOM_PRICING.two_room_event_types,
+      }
+    : DEFAULT_ROOM_PRICING;
+
+  const vendorIds = (assignRes.data ?? [])
+    .map((a) => (a.vendors as unknown as { id: string } | null)?.id)
+    .filter((v): v is string => Boolean(v));
 
   return (
-    <>
+    <div className="space-y-6">
       <PageHeader
-        title={`Booking #${b.booking_no} — ${c.full_name}`}
-        subtitle={`${b.event_category} · ${h.name} · ${fmtDate(b.start_at)}`}
+        title={`Booking #${String(b.booking_no).padStart(3, "0")} — ${c.full_name}`}
+        subtitle={`${b.event_category} · ${floorNames.length ? floorNames.join(", ") : h.name} · ${fmtDate(b.start_at)}`}
         action={
           <div className="flex flex-wrap gap-2">
+            {bRecRes.data && (
+              <Link href={`/admin/booking-receipts/${bRecRes.data.id}`} className={btn.royal}>
+                Confirmation Receipt ({bRecRes.data.receipt_no})
+              </Link>
+            )}
             <Link href={`/admin/payments?booking=${b.id}`} className={btn.primary}>Record Payment</Link>
-            <Link href={`/admin/customers/${c.id}`} className={btn.secondary}>Customer Profile</Link>
+            <Link href={`/admin/expenses/functions?booking=${b.id}`} className={btn.secondary}>Function Expenses</Link>
+            <BookingEditDeleteClient
+              booking={{
+                id: b.id,
+                booking_no: b.booking_no,
+                customer_id: c.id,
+                customer_name: c.full_name,
+                customer_phone: c.phone,
+                customer_email: c.email,
+                event_category: b.event_category,
+                event_date: b.start_at.slice(0, 10),
+                session: (b.session_type as BookingSession) || "morning",
+                floor_ids: floorIds,
+                guest_count: b.guest_count,
+                ac_rooms: b.ac_rooms ?? 0,
+                non_ac_rooms: b.non_ac_rooms ?? 0,
+                other_charges: Number(b.other_charges ?? 0),
+                discount_amount: Number(b.discount_amount ?? 0),
+                vendor_ids: vendorIds,
+                notes: b.notes,
+              }}
+              floors={floors}
+              roomPricing={roomPricing}
+              vendors={vendorsRes.data ?? []}
+            />
           </div>
         }
       />
 
-      {err && (
-        <div role="alert" className="mb-4 rounded-md border border-danger/40 bg-danger/10 p-3 text-sm text-danger">
-          {err}
-        </div>
-      )}
-
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Card
-            title="Event & Hall Details"
+            title="Event, Floors & Room Allocation"
             action={
               <span className={clsx("rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize", BOOKING_STYLE[b.status as BookingStatus])}>
                 {b.status}
@@ -77,20 +125,17 @@ export default async function BookingDetailPage({
             <dl className="grid gap-4 sm:grid-cols-2">
               {[
                 ["Customer", `${c.full_name} (${c.phone})`],
-                ["Hall", h.capacity ? `${h.name} (${h.capacity} cap)` : h.name],
+                ["Selected Floors", floorNames.length ? floorNames.join(", ") : h.name],
+                ["Session", b.session_type ? `${b.session_type} session` : "Full day"],
                 ["Event Category", b.event_category],
-                ["Package", pkg?.name ?? "Custom"],
-                [
-                  "Event Slot",
-                  `${fmtDate(b.start_at)} · ${new Date(b.start_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} – ${new Date(b.end_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`,
-                ],
-                ["Buffers", `${b.setup_buffer_minutes}m setup / ${b.cleanup_buffer_minutes}m cleanup`],
+                ["Event Date", fmtDate(b.start_at)],
                 ["Guest Count", b.guest_count ? String(b.guest_count) : "—"],
-                ["Related Enquiry", b.enquiry_id ? "Linked" : "Direct booking"],
+                ["Complimentary Rooms", `${b.complimentary_rooms ?? 0} (₹0)`],
+                ["Additional Rooms", `${b.ac_rooms ?? 0} AC · ${b.non_ac_rooms ?? 0} Non-AC`],
               ].map(([k, v]) => (
                 <div key={k}>
                   <dt className="text-xs uppercase tracking-wide text-muted">{k}</dt>
-                  <dd className="mt-0.5 text-sm">{v}</dd>
+                  <dd className="mt-0.5 text-sm capitalize">{v}</dd>
                 </div>
               ))}
             </dl>
@@ -134,8 +179,8 @@ export default async function BookingDetailPage({
           </Card>
 
           <Card
-            title="Vendor Assignments & Requirements"
-            action={<Link href={`/admin/referrals?booking=${b.id}`} className="text-sm text-royal hover:underline">+ Assign / Refer vendor</Link>}
+            title="Vendor Services"
+            action={<Link href="/admin/vendors" className="text-sm text-royal hover:underline">Manage Vendor Financials</Link>}
           >
             {assignRes.data?.length ? (
               <ul className="divide-y divide-champagne/40">
@@ -160,45 +205,47 @@ export default async function BookingDetailPage({
 
         <div className="space-y-6">
           <Card title="Financial Summary">
-            <dl className="space-y-3 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-muted">Total Agreed Amount</dt>
-                <dd className="money">{inr(Number(b.total_amount))}</dd>
+            <dl className="space-y-2.5 text-sm">
+              {Number(b.hall_charges ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-muted">Hall Charges</dt>
+                  <dd className="money">{inr(Number(b.hall_charges))}</dd>
+                </div>
+              )}
+              {Number(b.room_charges ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-muted">Additional Room Charges</dt>
+                  <dd className="money">{inr(Number(b.room_charges))}</dd>
+                </div>
+              )}
+              {Number(b.discount_amount ?? 0) > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <dt>Discount</dt>
+                  <dd className="money">−{inr(Number(b.discount_amount))}</dd>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-champagne/40 pt-2">
+                <dt className="font-medium text-plum">Final Booking Amount</dt>
+                <dd className="money font-bold text-plum">{inr(finalAmount)}</dd>
               </div>
               <div className="flex justify-between">
-                <dt className="text-muted">Net Payments Received</dt>
-                <dd className="money text-success">{inr(net)}</dd>
+                <dt className="text-muted">Total Payments Received</dt>
+                <dd className="money text-emerald-800">{inr(net)}</dd>
               </div>
               <div className="flex justify-between border-t border-champagne/40 pt-3 text-base">
-                <dt className="font-medium">Pending Balance</dt>
-                <dd className="money text-royal">{inr(pending)}</dd>
+                <dt className="font-semibold">Outstanding Balance</dt>
+                <dd className="money font-bold" style={{ color: pending > 0 ? "#DC2626" : "#16834A" }}>
+                  {inr(pending)}
+                </dd>
+              </div>
+              <div className="flex justify-between pt-1 text-xs">
+                <dt className="text-muted">Payment Status</dt>
+                <dd className="font-semibold text-plum">{payStatus}</dd>
               </div>
             </dl>
           </Card>
-
-          <Card title="Booking Status">
-            <p className="mb-3 text-xs text-muted">
-              Confirming locks the hall slot and checks for overlapping bookings or active holds.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {BOOKING_STATUSES.map((s) => (
-                <form key={s} action={updateBookingStatus.bind(null, b.id, s)}>
-                  <button
-                    disabled={s === b.status}
-                    className={
-                      s === b.status
-                        ? "rounded-full bg-royal px-3 py-1 text-xs font-medium capitalize text-white"
-                        : "rounded-full border border-plum/20 px-3 py-1 text-xs capitalize hover:bg-ivory"
-                    }
-                  >
-                    {s}
-                  </button>
-                </form>
-              ))}
-            </div>
-          </Card>
         </div>
       </div>
-    </>
+    </div>
   );
 }

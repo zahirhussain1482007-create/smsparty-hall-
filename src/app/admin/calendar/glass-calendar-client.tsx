@@ -6,7 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Check, ChevronLeft, ChevronRight, Clock, Edit3, ExternalLink, Plus, X } from "lucide-react";
 import { clsx } from "clsx";
 import { btn, fmtDate, inputCls, inr } from "@/components/ui";
-import { BookingDrawer, type BookingConfirmedInfo, type StaffHall, type StaffVendor } from "@/app/staff/booking-drawer";
+import { BookingDrawer, type BookedFloorSlot, type BookingConfirmedInfo, type StaffHall, type StaffVendor } from "@/app/staff/booking-drawer";
+import type { FloorConfig, RoomPricingConfig } from "@/lib/booking-pricing";
 
 export type GlassBookingItem = {
   id: string;
@@ -36,12 +37,20 @@ const TIME_SLOTS = [
 
 export function GlassCalendarClient({
   halls,
+  floors,
+  roomPricing,
+  bookedFloorSlots,
   vendors,
   bookings,
+  isAdmin = true,
 }: {
   halls: StaffHall[];
+  floors: FloorConfig[];
+  roomPricing: RoomPricingConfig;
+  bookedFloorSlots: BookedFloorSlot[];
   vendors: StaffVendor[];
   bookings: GlassBookingItem[];
+  isAdmin?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -72,6 +81,7 @@ export function GlassCalendarClient({
 
   const ymd = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const todayYmd = ymd(new Date());
 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
@@ -96,6 +106,7 @@ export function GlassCalendarClient({
   }, [cursor]);
 
   function openBookDrawer(date: string, hallId?: string, startT = "09:00", endT = "22:00") {
+    if (date < todayYmd) return;
     setSelectedDate(date);
     setDrawerInit({ date, hallId: hallId || visibleHalls[0]?.id || "", start: startT, end: endT });
     setDrawerOpen(true);
@@ -240,23 +251,37 @@ export function GlassCalendarClient({
               const freeHall = visibleHalls.find((h) => !busyHallIds.has(h.id));
               const isSelected = selectedDate === iso;
               const isHighlighted = highlightedDate === iso;
+              const isPast = iso < todayYmd;
 
               return (
                 <div
                   key={iso}
-                  onClick={() => openBookDrawer(iso, freeHall?.id ?? visibleHalls[0]?.id)}
+                  onClick={() => {
+                    if (isPast) {
+                      setSelectedDate(iso);
+                    } else {
+                      openBookDrawer(iso, freeHall?.id ?? visibleHalls[0]?.id);
+                    }
+                  }}
                   className={clsx(
-                    "group flex min-h-[120px] cursor-pointer flex-col rounded-xl border bg-white/85 p-2 shadow-[0_2px_8px_-2px_rgba(48,32,57,0.06)] backdrop-blur-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#D6B875] hover:shadow-md",
+                    "group flex min-h-[120px] flex-col rounded-xl border p-2 shadow-[0_2px_8px_-2px_rgba(48,32,57,0.06)] backdrop-blur-sm transition-all duration-150",
+                    isPast
+                      ? "cursor-default border-champagne/25 bg-ivory/60 opacity-75"
+                      : "cursor-pointer bg-white/85 hover:-translate-y-0.5 hover:border-[#D6B875] hover:shadow-md",
                     isHighlighted
                       ? "border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/70"
                       : isSelected
                         ? "border-[#D6B875] ring-2 ring-[#D6B875]/60"
-                        : "border-champagne/45",
+                        : "",
                   )}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-bold text-plum">{d.getDate()}</span>
-                    {freeCount > 0 ? (
+                    {isPast ? (
+                      <span className="rounded-full bg-plum/10 px-2 py-0.5 text-[10px] font-medium text-muted">
+                        Past
+                      </span>
+                    ) : freeCount > 0 ? (
                       <span className="rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
                         {freeCount} {freeCount === 1 ? "Slot" : "Slots"}
                       </span>
@@ -349,7 +374,14 @@ export function GlassCalendarClient({
                             </button>
                           );
                         }
-                        return (
+                        return iso < todayYmd ? (
+                          <div
+                            key={slot.label}
+                            className="w-full rounded-lg border border-champagne/30 bg-ivory/70 p-2 text-left text-[11px] text-muted"
+                          >
+                            Past ({slot.start}–{slot.end})
+                          </div>
+                        ) : (
                           <button
                             key={slot.label}
                             type="button"
@@ -403,7 +435,17 @@ export function GlassCalendarClient({
                         </button>
                       );
                     }
-                    return (
+                    return iso < todayYmd ? (
+                      <div
+                        key={slot.label}
+                        className="flex w-full items-center justify-between rounded-xl border border-champagne/30 bg-ivory/70 p-3.5 text-left text-sm text-muted"
+                      >
+                        <span className="flex items-center gap-2 font-medium">
+                          <Clock className="h-4 w-4" />{slot.label}
+                        </span>
+                        <span className="text-xs">Past date</span>
+                      </div>
+                    ) : (
                       <button
                         key={slot.label}
                         type="button"
@@ -577,11 +619,15 @@ export function GlassCalendarClient({
           router.refresh();
         }}
         halls={halls}
+        floors={floors}
+        roomPricing={roomPricing}
+        bookedFloorSlots={bookedFloorSlots}
         vendors={vendors}
         initialDate={drawerInit.date}
         initialHallId={drawerInit.hallId}
         initialStart={drawerInit.start}
         initialEnd={drawerInit.end}
+        isAdmin={isAdmin}
       />
 
       {/* GPay-Style Booking Confirmation Modal */}
@@ -628,6 +674,24 @@ export function GlassCalendarClient({
                 <dt className="text-muted">Hall</dt>
                 <dd className="font-medium text-plum">{confirmedModal.hallName}</dd>
               </div>
+              {confirmedModal.sessionLabel && (
+                <div className="flex justify-between">
+                  <dt className="text-muted">Session</dt>
+                  <dd className="font-medium text-plum">{confirmedModal.sessionLabel}</dd>
+                </div>
+              )}
+              {confirmedModal.floorNames && confirmedModal.floorNames.length > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-muted">Selected Floors</dt>
+                  <dd className="font-medium text-plum">{confirmedModal.floorNames.join(", ")}</dd>
+                </div>
+              )}
+              {confirmedModal.finalAmount != null && (
+                <div className="flex justify-between">
+                  <dt className="text-muted">Final Amount</dt>
+                  <dd className="money font-bold text-royal">{inr(confirmedModal.finalAmount)}</dd>
+                </div>
+              )}
               <div className="flex justify-between">
                 <dt className="text-muted">Status</dt>
                 <dd>
@@ -638,7 +702,12 @@ export function GlassCalendarClient({
               </div>
             </dl>
 
-            <div className="mt-6 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap gap-2">
+              {confirmedModal.bookingReceiptId && !isStaffPortal && (
+                <Link href={`/admin/booking-receipts/${confirmedModal.bookingReceiptId}`} className={`${btn.royal} flex-1`}>
+                  View Receipt
+                </Link>
+              )}
               {confirmedModal.bookingId && !isStaffPortal && (
                 <Link href={`/admin/bookings/${confirmedModal.bookingId}`} className={`${btn.secondary} flex-1`}>
                   View Booking

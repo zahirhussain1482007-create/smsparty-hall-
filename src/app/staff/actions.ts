@@ -4,6 +4,13 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { requireStaff } from "@/lib/auth";
 import { normalisePhone } from "@/lib/validation";
+import {
+  calculateBookingTotals,
+  DEFAULT_ROOM_PRICING,
+  getComplimentaryRooms,
+  sessionToTimes,
+  type BookingSession,
+} from "@/lib/booking-pricing";
 
 export type StaffBookingPayload = {
   customer_name: string;
@@ -12,21 +19,20 @@ export type StaffBookingPayload = {
   address?: string;
   event_type: string;
   event_date: string;
-  start_time: string;
-  end_time: string;
+  session: BookingSession;
   hall_id: string;
+  floor_ids: string[];
   guest_count?: number | null;
   requirements?: string;
-  booking_mode: "confirmed" | "provisional" | "special" | "enquiry";
-  total_amount: number;
+  ac_rooms: number;
+  non_ac_rooms: number;
+  other_charges?: number;
+  discount_amount?: number;
   advance_amount: number;
   payment_mode: string;
+  payment_reference?: string;
   notes?: string;
-  services: {
-    category: string;
-    vendor_id: string;
-    agreed_amount: number | null;
-  }[];
+  vendor_ids: string[];
   schedule_reminder?: boolean;
   reminder_date?: string;
   reminder_time?: string;
@@ -35,7 +41,18 @@ export type StaffBookingPayload = {
 
 export async function createStaffBookingAction(
   payload: StaffBookingPayload,
-): Promise<{ ok: boolean; error?: string; bookingId?: string; bookingNo?: number; status?: string }> {
+): Promise<{
+  ok: boolean;
+  error?: string;
+  bookingId?: string;
+  bookingNo?: number;
+  bookingReceiptId?: string;
+  bookingReceiptNo?: string;
+  status?: string;
+  finalAmount?: number;
+  sessionLabel?: string;
+  floorNames?: string[];
+}> {
   const me = await requireStaff();
   const supabase = await createClient();
 
@@ -45,6 +62,92 @@ export async function createStaffBookingAction(
   }
   if (!payload.hall_id || !payload.event_date || !payload.event_type) {
     return { ok: false, error: "Hall, event type, and event date are required." };
+  }
+  const todayYmd = new Date().toLocaleDateString("en-CA");
+  if (payload.event_date < todayYmd) {
+    return { ok: false, error: "Past dates cannot be booked. Please select today or a future date." };
+  }
+  if (!["morning", "evening", "both"].includes(payload.session)) {
+    return { ok: false, error: "Please select Morning Session, Evening Session, or Both." };
+  }
+
+  const uniqueFloorIds = Array.from(new Set(payload.floor_ids.filter(Boolean)));
+  if (uniqueFloorIds.length === 0) {
+    return { ok: false, error: "Please add at least one floor (up to 3 floors)." };
+  }
+  if (uniqueFloorIds.length > 3) {
+    return { ok: false, error: "Maximum of 3 floors can be allocated per booking." };
+  }
+
+  // Load centralized pricing & settings from Supabase
+  const [{ data: floorRows, error: fe }, { data: settings }] = await Promise.all([
+    supabase.from("floors").select("id, name, base_rate").in("id", uniqueFloorIds).eq("is_active", true),
+    supabase
+      .from("app_settings")
+      .select("setup_buffer_minutes, cleanup_buffer_minutes, ac_room_price, non_ac_room_price, two_room_event_types")
+      .eq("id", true)
+      .maybeSingle(),
+  ]);
+
+  if (fe || !floorRows || floorRows.length !== uniqueFloorIds.length) {
+    return { ok: false, error: "One or more selected floors are unavailable. Ensure database migration 0004 is applied." };
+  }
+
+  const sessionsToBook: ("morning" | "evening")[] =
+    payload.session === "both" ? ["morning", "evening"] : [payload.session];
+
+  // Server-side per-floor, per-session availability check
+  const { data: existingSlots } = await supabase
+    .from("booking_floors")
+    .select("floor_id, session, floors(name)")
+    .eq("event_date", payload.event_date)
+    .eq("is_confirmed", true)
+    .in("floor_id", uniqueFloorIds)
+    .in("session", sessionsToBook);
+
+  if (existingSlots?.length) {
+    const first = existingSlots[0];
+    const fname = (first.floors as unknown as { name: string } | null)?.name ?? "Selected floor";
+    return {
+      ok: false,
+      error: `${fname} is already booked for the ${first.session} session on ${payload.event_date}.`,
+    };
+  }
+
+  const acPrice = Number(settings?.ac_room_price ?? DEFAULT_ROOM_PRICING.ac_room_price);
+  const nonAcPrice = Number(settings?.non_ac_room_price ?? DEFAULT_ROOM_PRICING.non_ac_room_price);
+  const twoRoomEvents = settings?.two_room_event_types ?? DEFAULT_ROOM_PRICING.two_room_event_types;
+
+  const complimentaryRooms = getComplimentaryRooms(payload.event_type, twoRoomEvents);
+  const acRooms = Math.max(0, Math.floor(Number(payload.ac_rooms) || 0));
+  const nonAcRooms = Math.max(0, Math.floor(Number(payload.non_ac_rooms) || 0));
+  const otherCharges = Math.max(0, Number(payload.other_charges) || 0);
+  const discount = Number(payload.discount_amount) || 0;
+
+  if (discount < 0) {
+    return { ok: false, error: "Discount cannot be negative." };
+  }
+  if (discount > 0 && me.role !== "admin") {
+    return { ok: false, error: "Only Admin can apply a booking discount." };
+  }
+
+  const totals = calculateBookingTotals({
+    selectedFloors: floorRows.map((f) => ({ base_rate: Number(f.base_rate) })),
+    session: payload.session,
+    acRooms,
+    nonAcRooms,
+    acRoomPrice: acPrice,
+    nonAcRoomPrice: nonAcPrice,
+    otherCharges,
+    discount,
+  });
+
+  if (discount > totals.subtotal) {
+    return { ok: false, error: "Discount cannot exceed the booking subtotal." };
+  }
+  const advanceAmount = Math.max(0, Number(payload.advance_amount) || 0);
+  if (advanceAmount > totals.finalAmount) {
+    return { ok: false, error: "Advance received cannot exceed the final booking amount." };
   }
 
   // 1. Reuse existing customer by phone or create a new one
@@ -81,7 +184,7 @@ export async function createStaffBookingAction(
       .eq("id", customerId);
   }
 
-  // 2. Always create linked enquiry record for CRM traceability
+  // 2. Create linked enquiry
   const { data: enq, error: ee } = await supabase
     .from("enquiries")
     .insert({
@@ -93,176 +196,146 @@ export async function createStaffBookingAction(
       requirements: payload.requirements?.trim() || null,
       assigned_to: me.id,
       source: "walk_in",
-      status: payload.booking_mode === "enquiry" ? "follow_up" : "converted",
+      status: "converted",
       created_by: me.id,
     })
     .select("id")
     .single();
   if (ee || !enq) return { ok: false, error: ee?.message ?? "Failed to create enquiry." };
 
-  const startAt = new Date(`${payload.event_date}T${payload.start_time || "09:00"}`).toISOString();
-  const endAt = new Date(`${payload.event_date}T${payload.end_time || "22:00"}`).toISOString();
-  if (new Date(endAt) <= new Date(startAt)) {
-    return { ok: false, error: "End time must be after start time." };
-  }
+  const times = sessionToTimes(payload.session);
+  const startAt = new Date(`${payload.event_date}T${times.start}`).toISOString();
+  const endAt = new Date(`${payload.event_date}T${times.end}`).toISOString();
+  const setup = settings?.setup_buffer_minutes ?? 60;
+  const cleanup = settings?.cleanup_buffer_minutes ?? 60;
+  const blockStart = new Date(new Date(startAt).getTime() - setup * 60_000).toISOString();
+  const blockEnd = new Date(new Date(endAt).getTime() + cleanup * 60_000).toISOString();
 
-  const { data: settings } = await supabase
-    .from("app_settings")
-    .select("hold_expiry_hours, setup_buffer_minutes, cleanup_buffer_minutes")
-    .eq("id", true)
-    .maybeSingle();
+  const notesText = [payload.requirements?.trim() || "", payload.notes?.trim() || ""].filter(Boolean).join("\n");
 
-  let bookingId: string | undefined;
-  let bookingNo: number | undefined;
-  let savedStatus = payload.booking_mode === "enquiry" ? "HOLD" : "CONFIRMED";
-
-  if (payload.booking_mode === "enquiry") {
-    // Create expiring temporary hold so the slot shows Yellow on the calendar
-    const hours = settings?.hold_expiry_hours ?? 48;
-    const { error: he } = await supabase.from("booking_holds").insert({
-      hall_id: payload.hall_id,
-      enquiry_id: enq.id,
+  // 3. Insert booking
+  const { data: booking, error: be } = await supabase
+    .from("bookings")
+    .insert({
       customer_id: customerId,
+      enquiry_id: enq.id,
+      hall_id: payload.hall_id,
+      event_category: payload.event_type,
       start_at: startAt,
       end_at: endAt,
-      expires_at: new Date(Date.now() + hours * 3_600_000).toISOString(),
+      setup_buffer_minutes: setup,
+      cleanup_buffer_minutes: cleanup,
+      block_start: blockStart,
+      block_end: blockEnd,
+      guest_count: payload.guest_count || null,
+      session_type: payload.session,
+      uses_floor_allocation: true,
+      hall_charges: totals.hallCharges,
+      room_charges: totals.roomCharges,
+      other_charges: totals.otherCharges,
+      subtotal_amount: totals.subtotal,
+      discount_amount: totals.discount,
+      complimentary_rooms: complimentaryRooms,
+      ac_rooms: acRooms,
+      non_ac_rooms: nonAcRooms,
+      total_amount: totals.finalAmount,
+      status: "confirmed",
+      notes: notesText || null,
       created_by: me.id,
+    })
+    .select("id, booking_no")
+    .single();
+
+  if (be || !booking) {
+    return { ok: false, error: be?.message ?? "Failed to create booking." };
+  }
+
+  // 4. Insert floor allocations (DB unique index prevents race-condition double booking)
+  const floorAllocRows = sessionsToBook.flatMap((sess) =>
+    floorRows.map((f) => ({
+      booking_id: booking.id,
+      floor_id: f.id,
+      event_date: payload.event_date,
+      session: sess,
+      rate: Number(f.base_rate),
+      is_confirmed: true,
+    })),
+  );
+
+  const { error: bfe } = await supabase.from("booking_floors").insert(floorAllocRows);
+  if (bfe) {
+    // Roll back booking cleanly if concurrent session grabbed the same floor+session
+    await supabase.from("bookings").delete().eq("id", booking.id);
+    return {
+      ok: false,
+      error:
+        bfe.code === "23505"
+          ? "One of the selected floors was just booked for this session. Please choose another floor or session."
+          : bfe.message,
+    };
+  }
+
+  // 5. Associate selected existing vendors (no vendor amount/commission negotiation at booking time)
+  const uniqueVendorIds = Array.from(new Set(payload.vendor_ids.filter(Boolean)));
+  for (const vid of uniqueVendorIds) {
+    const { data: v } = await supabase.from("vendors").select("category").eq("id", vid).maybeSingle();
+    if (!v) continue;
+
+    await supabase.from("vendor_referrals").insert({
+      booking_id: booking.id,
+      customer_id: customerId,
+      vendor_id: vid,
+      category: v.category,
+      referred_by: me.id,
     });
-    if (he) return { ok: false, error: he.message };
-  } else {
-    if (payload.total_amount < 0 || payload.advance_amount < 0 || payload.advance_amount > payload.total_amount) {
-      return { ok: false, error: "Advance amount cannot exceed total agreed amount." };
-    }
-
-    const setup = settings?.setup_buffer_minutes ?? 60;
-    const cleanup = settings?.cleanup_buffer_minutes ?? 60;
-    const blockStart = new Date(new Date(startAt).getTime() - setup * 60_000).toISOString();
-    const blockEnd = new Date(new Date(endAt).getTime() + cleanup * 60_000).toISOString();
-    const dbStatus = payload.booking_mode === "provisional" ? "provisional" : "confirmed";
-
-    if (dbStatus === "confirmed") {
-      const { data: conflicts } = await supabase
-        .from("bookings")
-        .select("id, booking_no")
-        .eq("hall_id", payload.hall_id)
-        .eq("status", "confirmed")
-        .is("deleted_at", null)
-        .lt("block_start", blockEnd)
-        .gt("block_end", blockStart);
-      if (conflicts?.length) {
-        return {
-          ok: false,
-          error: `Hall conflict: already booked (#${conflicts[0].booking_no}) including ${setup}m setup / ${cleanup}m cleanup buffer.`,
-        };
-      }
-    }
-
-    const notesText = [
-      payload.booking_mode === "special" ? "[Special Event / Reserved]" : "",
-      payload.requirements?.trim() || "",
-      payload.notes?.trim() || "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    const { data: booking, error: be } = await supabase
-      .from("bookings")
-      .insert({
+    await supabase.from("vendor_assignments").upsert(
+      {
+        booking_id: booking.id,
+        vendor_id: vid,
+        requirements: `${v.category.replace("_", " ")} (${payload.session} session)`,
+      },
+      { onConflict: "booking_id,vendor_id" },
+    );
+    await supabase.from("vendor_agreements").upsert(
+      {
+        vendor_id: vid,
+        booking_id: booking.id,
         customer_id: customerId,
-        enquiry_id: enq.id,
-        hall_id: payload.hall_id,
-        event_category: payload.event_type,
-        start_at: startAt,
-        end_at: endAt,
-        setup_buffer_minutes: setup,
-        cleanup_buffer_minutes: cleanup,
-        block_start: blockStart,
-        block_end: blockEnd,
-        guest_count: payload.guest_count || null,
-        total_amount: payload.total_amount,
-        status: dbStatus,
-        notes: notesText || null,
-        created_by: me.id,
-      })
-      .select("id, booking_no")
-      .single();
+        service_category: v.category,
+      },
+      { onConflict: "vendor_id,booking_id" },
+    );
+  }
 
-    if (be || !booking) {
-      if (be?.code === "23P01") {
-        return { ok: false, error: "Slot conflict: another confirmed booking or active hold overlaps this time." };
-      }
-      return { ok: false, error: be?.message ?? "Failed to create booking." };
-    }
-    bookingId = booking.id;
-    bookingNo = booking.booking_no;
-    savedStatus = dbStatus.toUpperCase();
-
-    // 3. Record advance payment via atomic RPC
-    if (payload.advance_amount > 0) {
-      const { error: pe } = await supabase.rpc("record_payment", {
-        p_booking: booking.id,
-        p_kind: "advance",
-        p_amount: payload.advance_amount,
-        p_mode: payload.payment_mode || "upi",
-        p_txn_date: new Date().toISOString().slice(0, 10),
-        p_reference: null,
-        p_notes: "Advance recorded via Staff Calendar",
-      });
-      if (pe) return { ok: false, error: `Booking #${booking.booking_no} saved, but payment failed: ${pe.message}` };
-    }
-
-    // 4. Save selected existing vendors against the booking
-    for (const svc of payload.services) {
-      if (!svc.vendor_id) continue;
-      const { data: vendor } = await supabase
-        .from("vendors")
-        .select("commission_type, commission_rate, commission_fixed")
-        .eq("id", svc.vendor_id)
-        .maybeSingle();
-
-      const { data: ref } = await supabase
-        .from("vendor_referrals")
-        .insert({
-          booking_id: booking.id,
-          customer_id: customerId,
-          vendor_id: svc.vendor_id,
-          category: svc.category,
-          referred_by: me.id,
-        })
-        .select("id")
-        .single();
-
-      await supabase.from("vendor_assignments").upsert(
-        {
-          booking_id: booking.id,
-          vendor_id: svc.vendor_id,
-          requirements: `${svc.category.replace("_", " ")}${svc.agreed_amount != null ? ` — Agreed ₹${svc.agreed_amount}` : ""}`,
-        },
-        { onConflict: "booking_id,vendor_id" },
-      );
-
-      if (ref) {
-        const cType = vendor?.commission_type ?? "none";
-        const expected =
-          cType === "percentage" && svc.agreed_amount != null && vendor?.commission_rate != null
-            ? Math.round(((svc.agreed_amount * Number(vendor.commission_rate)) / 100) * 100) / 100
-            : cType === "fixed"
-              ? vendor?.commission_fixed ?? null
-              : null;
-        await supabase.from("vendor_commissions").insert({
-          referral_id: ref.id,
-          deal_amount: svc.agreed_amount,
-          commission_type: cType,
-          agreed_rate: vendor?.commission_rate ?? null,
-          agreed_fixed: vendor?.commission_fixed ?? null,
-          expected_amount: expected,
-          status: cType === "none" ? "not_agreed" : "agreed",
-        });
-      }
+  // 6. Record advance payment if > 0
+  if (advanceAmount > 0) {
+    const { error: pe } = await supabase.rpc("record_payment", {
+      p_booking: booking.id,
+      p_kind: "advance",
+      p_amount: advanceAmount,
+      p_mode: payload.payment_mode || "upi",
+      p_txn_date: new Date().toISOString().slice(0, 10),
+      p_reference: payload.payment_reference?.trim() || null,
+      p_notes: "Initial advance on booking confirmation",
+    });
+    if (pe) {
+      return { ok: false, error: `Booking #${booking.booking_no} saved, but advance payment failed: ${pe.message}` };
     }
   }
 
-  // 5. Optional follow-up reminder
+  // 7. Automatically issue Customer Booking Confirmation Receipt (always, regardless of advance)
+  const { data: brId } = await supabase.rpc("issue_booking_receipt", { p_booking: booking.id });
+  let bookingReceiptNo: string | undefined;
+  if (brId) {
+    const { data: brRow } = await supabase
+      .from("booking_receipts")
+      .select("receipt_no")
+      .eq("id", brId)
+      .maybeSingle();
+    bookingReceiptNo = brRow?.receipt_no;
+  }
+
+  // 8. Optional follow-up reminder
   if (payload.schedule_reminder && payload.reminder_date) {
     await supabase.from("tasks").insert({
       customer_id: customerId,
@@ -281,10 +354,30 @@ export async function createStaffBookingAction(
   revalidatePath("/staff/payments");
   revalidatePath("/admin");
   revalidatePath("/admin/calendar");
+  revalidatePath("/admin/bookings");
   revalidatePath("/admin/payments");
   revalidatePath("/admin/reports");
+  revalidatePath("/admin/vendors");
   revalidatePath("/admin", "layout");
-  return { ok: true, bookingId, bookingNo, status: savedStatus };
+
+  const sessionLabel =
+    payload.session === "both"
+      ? "Morning & Evening Sessions"
+      : payload.session === "morning"
+        ? "Morning Session"
+        : "Evening Session";
+
+  return {
+    ok: true,
+    bookingId: booking.id,
+    bookingNo: booking.booking_no,
+    bookingReceiptId: brId ?? undefined,
+    bookingReceiptNo,
+    status: "CONFIRMED",
+    finalAmount: totals.finalAmount,
+    sessionLabel,
+    floorNames: floorRows.map((f) => f.name),
+  };
 }
 
 export async function confirmStaffBooking(bookingId: string): Promise<{ ok: boolean; error?: string }> {
