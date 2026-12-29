@@ -61,7 +61,7 @@ export default async function VendorDetailPage({
   const [agreementsRes, txnsRes, auditRes] = await Promise.all([
     supabase
       .from("vendor_agreements")
-      .select("*, bookings(id, booking_no, event_category, start_at, status, customers(full_name))")
+      .select("*, bookings(id, booking_no, event_category, start_at, status, halls(name), customers(id, full_name, phone, email))")
       .eq("vendor_id", id)
       .order("created_at", { ascending: false }),
     supabase
@@ -170,21 +170,21 @@ export default async function VendorDetailPage({
         </form>
       </Card>
 
-      {/* Section 2: Booking Listings */}
-      <Card title="2. Booking Listings" className="overflow-hidden !p-0">
+      {/* Section 2: Booking Listings (with Customer Details & Manual Amount/Commission Entry) */}
+      <Card title="2. Booking Listings — Customer Details & Manual Amount Entry" className="overflow-hidden !p-0">
         {!agreements.length ? (
           <EmptyState title="No bookings linked to this vendor yet" hint="Select this vendor when creating or editing a booking in the Booking Calendar." />
         ) : (
           <div className={tableCls.wrap}>
-            <table className={tableCls.table}>
+            <table className={`${tableCls.table} min-w-[880px]`}>
               <thead className={tableCls.thead}>
                 <tr>
                   <th className={tableCls.th}>Booking ID</th>
-                  <th className={tableCls.th}>Customer Name</th>
-                  <th className={tableCls.th}>Event Name</th>
-                  <th className={tableCls.th}>Event Date</th>
-                  <th className={`${tableCls.th} text-right`}>Agreed Amount</th>
-                  <th className={`${tableCls.th} text-right`}>Commission Amount</th>
+                  <th className={tableCls.th}>Customer Details</th>
+                  <th className={tableCls.th}>Event &amp; Date</th>
+                  <th className={tableCls.th}>Total Agreed Amount (₹)</th>
+                  <th className={tableCls.th}>Commission Amount (₹)</th>
+                  <th className={`${tableCls.th} text-right`}>Save</th>
                 </tr>
               </thead>
               <tbody className={tableCls.tbody}>
@@ -194,10 +194,13 @@ export default async function VendorDetailPage({
                     booking_no: number;
                     event_category: string;
                     start_at: string;
-                    customers: { full_name: string } | null;
+                    halls: { name: string } | null;
+                    customers: { id: string; full_name: string; phone: string; email: string | null } | null;
                   } | null;
+                  const cust = b?.customers;
+                  const formId = `listing-form-${a.id}`;
                   return (
-                    <tr key={a.id} className={tableCls.tr}>
+                    <tr key={`${a.id}-${a.updated_at ?? ""}-${a.agreed_vendor_amount}-${a.commission_amount}`} className={tableCls.tr}>
                       <td className={`${tableCls.td} font-semibold text-plum`}>
                         {b ? (
                           <Link href={`/admin/bookings/${b.id}`} className="text-royal underline">
@@ -205,14 +208,62 @@ export default async function VendorDetailPage({
                           </Link>
                         ) : "—"}
                       </td>
-                      <td className={tableCls.td}>{b?.customers?.full_name ?? "—"}</td>
-                      <td className={tableCls.td}>{b?.event_category ?? "Event"}</td>
-                      <td className={tableCls.td}>{b?.start_at ? fmtDate(b.start_at) : "—"}</td>
-                      <td className={`${tableCls.td} money text-right font-semibold text-plum`}>
-                        {inr(Number(a.agreed_vendor_amount || 0))}
+                      <td className={tableCls.td}>
+                        {cust ? (
+                          <div>
+                            <Link href={`/admin/customers/${cust.id}`} className="font-semibold text-plum underline hover:text-royal">
+                              {cust.full_name}
+                            </Link>
+                            <div className="text-xs text-muted">{cust.phone}</div>
+                            {cust.email && <div className="text-[11px] text-muted">{cust.email}</div>}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted">—</span>
+                        )}
                       </td>
-                      <td className={`${tableCls.td} money text-right font-semibold text-royal`}>
-                        {inr(Number(a.commission_amount || 0))}
+                      <td className={tableCls.td}>
+                        <div className="font-medium text-plum">{b?.event_category ?? "Event"}</div>
+                        <div className="text-xs text-muted">
+                          {b?.start_at ? fmtDate(b.start_at) : "—"}
+                          {b?.halls?.name ? ` · ${b.halls.name}` : ""}
+                        </div>
+                      </td>
+                      <td className={tableCls.td}>
+                        <input
+                          form={formId}
+                          name="agreed_vendor_amount"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          defaultValue={a.agreed_vendor_amount}
+                          aria-label="Total Agreed Amount"
+                          className={`${inputCls} w-32 py-1.5 text-xs font-semibold`}
+                        />
+                      </td>
+                      <td className={tableCls.td}>
+                        <input
+                          form={formId}
+                          name="commission_amount"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          defaultValue={a.commission_amount}
+                          aria-label="Commission Amount"
+                          className={`${inputCls} w-32 py-1.5 text-xs font-semibold`}
+                        />
+                      </td>
+                      <td className={`${tableCls.td} text-right`}>
+                        <form id={formId} action={saveVendorAgreement} className="inline">
+                          <input type="hidden" name="id" value={a.id} />
+                          <input type="hidden" name="vendor_id" value={vendor.id} />
+                          <input type="hidden" name="vendor_paid_amount" value={a.vendor_paid_amount} />
+                          <input type="hidden" name="commission_received_amount" value={a.commission_received_amount} />
+                          <input type="hidden" name="payment_status" value={a.payment_status} />
+                          <input type="hidden" name="commission_status" value={a.commission_status} />
+                          <button type="submit" className={`${btn.primary} py-1.5 text-xs`}>
+                            Save
+                          </button>
+                        </form>
                       </td>
                     </tr>
                   );
