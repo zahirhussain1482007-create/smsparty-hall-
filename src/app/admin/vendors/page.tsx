@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, Metric, PageHeader, btn, inputCls, inr, tableCls } from "@/components/ui";
 import { VENDOR_CATEGORIES } from "@/lib/constants";
-import { createVendor, saveVendorAgreement, toggleVendorActive } from "./actions";
+import { createVendor, deleteOrDeactivateVendor, saveVendorAgreement, toggleVendorActive } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,7 @@ export default async function VendorsPage({ searchParams }: {
   const sp = await searchParams;
   const supabase = await createClient();
 
-  const [vendorsRes, agreementsRes, bookingsRes] = await Promise.all([
+  const [vendorsRes, agreementsRes, bookingsRes, assignRes] = await Promise.all([
     supabase.from("vendors").select("*").is("deleted_at", null).order("name"),
     supabase
       .from("vendor_agreements")
@@ -26,6 +26,7 @@ export default async function VendorsPage({ searchParams }: {
       .is("deleted_at", null)
       .neq("status", "cancelled")
       .order("booking_no", { ascending: false }),
+    supabase.from("vendor_assignments").select("vendor_id, booking_id"),
   ]);
 
   const vendors = vendorsRes.data ?? [];
@@ -34,6 +35,20 @@ export default async function VendorsPage({ searchParams }: {
   const visibleAgreements = selectedVendorId
     ? agreements.filter((a) => a.vendor_id === selectedVendorId)
     : agreements;
+
+  const vendorStats = new Map<string, { bookings: Set<string>; agreed: number; commission: number }>();
+  for (const a of agreements) {
+    const cur = vendorStats.get(a.vendor_id) ?? { bookings: new Set<string>(), agreed: 0, commission: 0 };
+    cur.bookings.add(a.booking_id);
+    cur.agreed += Number(a.agreed_vendor_amount || 0);
+    cur.commission += Number(a.commission_amount || 0);
+    vendorStats.set(a.vendor_id, cur);
+  }
+  for (const asg of assignRes.data ?? []) {
+    const cur = vendorStats.get(asg.vendor_id) ?? { bookings: new Set<string>(), agreed: 0, commission: 0 };
+    cur.bookings.add(asg.booking_id);
+    vendorStats.set(asg.vendor_id, cur);
+  }
 
   const totalAgreedAmount = visibleAgreements.reduce((s, a) => s + Number(a.agreed_vendor_amount), 0);
   const totalCommissionAmount = visibleAgreements.reduce((s, a) => s + Number(a.commission_amount), 0);
@@ -78,46 +93,59 @@ export default async function VendorsPage({ searchParams }: {
             <EmptyState title="No vendors yet" hint="Register decoration, photography, catering, or lighting partners on the left." />
           ) : (
             <div className="overflow-x-auto">
-              <table className={`${tableCls.table} min-w-[600px]`}>
+              <table className={`${tableCls.table} min-w-[740px]`}>
                 <thead className={tableCls.thead}>
                   <tr>
-                    <th className={tableCls.th}>Vendor</th>
+                    <th className={tableCls.th}>Vendor Name</th>
                     <th className={tableCls.th}>Category</th>
-                    <th className={tableCls.th}>Contact</th>
-                    <th className={tableCls.th}>Financials</th>
+                    <th className={`${tableCls.th} text-right`}>Bookings</th>
+                    <th className={`${tableCls.th} text-right`}>Total Agreed</th>
+                    <th className={`${tableCls.th} text-right`}>Total Commission</th>
                     <th className={tableCls.th}>Status</th>
+                    <th className={`${tableCls.th} text-right`}>Actions</th>
                   </tr>
                 </thead>
                 <tbody className={tableCls.tbody}>
-                  {vendors.map((v) => (
-                    <tr key={v.id} className={tableCls.tr}>
-                      <td className={`${tableCls.td} font-medium text-plum`}>
-                        <Link href={`/admin/vendors/${v.id}`} className="text-royal underline hover:text-plum">
-                          {v.name}
-                        </Link>
-                      </td>
-                      <td className={`${tableCls.td} capitalize`}>{v.category.replace("_", " ")}</td>
-                      <td className={`${tableCls.td} text-xs`}>
-                        {v.contact_person || "—"}
-                        {v.phone && <span className="block text-muted">{v.phone}</span>}
-                      </td>
-                      <td className={tableCls.td}>
-                        <Link
-                          href={`/admin/vendors/${v.id}`}
-                          className="text-xs font-semibold text-royal hover:underline"
-                        >
-                          Open Profile
-                        </Link>
-                      </td>
-                      <td className={tableCls.td}>
-                        <form action={toggleVendorActive.bind(null, v.id, v.is_active)}>
-                          <button className={v.is_active ? "rounded-full bg-success/15 px-2.5 py-0.5 text-xs text-success" : "rounded-full bg-plum/10 px-2.5 py-0.5 text-xs text-muted"}>
-                            {v.is_active ? "Active" : "Inactive"}
-                          </button>
-                        </form>
-                      </td>
-                    </tr>
-                  ))}
+                  {vendors.map((v) => {
+                    const st = vendorStats.get(v.id);
+                    return (
+                      <tr key={v.id} className={tableCls.tr}>
+                        <td className={`${tableCls.td} font-medium text-plum`}>
+                          <Link href={`/admin/vendors/${v.id}`} className="text-royal underline hover:text-plum">
+                            {v.name}
+                          </Link>
+                          {v.phone && <span className="block text-xs text-muted">{v.phone}</span>}
+                        </td>
+                        <td className={`${tableCls.td} capitalize`}>{v.category.replace("_", " ")}</td>
+                        <td className={`${tableCls.td} text-right font-medium`}>{st?.bookings.size ?? 0}</td>
+                        <td className={`${tableCls.td} money text-right font-semibold text-plum`}>
+                          {inr(st?.agreed ?? 0)}
+                        </td>
+                        <td className={`${tableCls.td} money text-right font-semibold text-royal`}>
+                          {inr(st?.commission ?? 0)}
+                        </td>
+                        <td className={tableCls.td}>
+                          <form action={toggleVendorActive.bind(null, v.id, v.is_active)}>
+                            <button className={v.is_active ? "rounded-full bg-success/15 px-2.5 py-0.5 text-xs text-success" : "rounded-full bg-plum/10 px-2.5 py-0.5 text-xs text-muted"}>
+                              {v.is_active ? "Active" : "Inactive"}
+                            </button>
+                          </form>
+                        </td>
+                        <td className={`${tableCls.td} text-right`}>
+                          <div className="inline-flex items-center gap-2">
+                            <Link href={`/admin/vendors/${v.id}`} className={`${btn.royal} py-1 text-xs`}>
+                              View Details
+                            </Link>
+                            <form action={deleteOrDeactivateVendor.bind(null, v.id)}>
+                              <button className="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50">
+                                {(st?.bookings.size ?? 0) > 0 ? "Deactivate" : "Delete"}
+                              </button>
+                            </form>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

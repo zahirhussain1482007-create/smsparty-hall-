@@ -71,6 +71,46 @@ export async function updateVendorProfile(formData: FormData) {
   revalidatePath("/staff");
 }
 
+export async function deleteOrDeactivateVendor(id: string) {
+  const me = await requireAdmin();
+  const supabase = await createClient();
+
+  const [agCount, txnCount, assignCount] = await Promise.all([
+    supabase.from("vendor_agreements").select("id", { count: "exact", head: true }).eq("vendor_id", id),
+    supabase.from("vendor_payment_transactions").select("id", { count: "exact", head: true }).eq("vendor_id", id),
+    supabase.from("vendor_assignments").select("id", { count: "exact", head: true }).eq("vendor_id", id),
+  ]);
+
+  const hasHistory = ((agCount.count ?? 0) + (txnCount.count ?? 0) + (assignCount.count ?? 0)) > 0;
+
+  if (hasHistory) {
+    await supabase.from("vendors").update({ is_active: false }).eq("id", id);
+    await supabase.from("expense_audit_logs").insert({
+      actor_id: me.id,
+      action: "deactivate_vendor",
+      entity_table: "vendors",
+      record_id: id,
+      old_data: { is_active: true },
+      new_data: { is_active: false, reason: "has_historical_records" },
+    });
+  } else {
+    await supabase.from("vendors").update({ deleted_at: new Date().toISOString(), is_active: false }).eq("id", id);
+    await supabase.from("expense_audit_logs").insert({
+      actor_id: me.id,
+      action: "delete_vendor",
+      entity_table: "vendors",
+      record_id: id,
+      old_data: null,
+      new_data: { deleted: true },
+    });
+  }
+
+  revalidatePath("/admin/vendors");
+  revalidatePath(`/admin/vendors/${id}`);
+  revalidatePath("/admin/calendar");
+  revalidatePath("/staff");
+}
+
 export async function toggleVendorActive(id: string, isActive: boolean) {
   await requireAdmin();
   const supabase = await createClient();
@@ -194,7 +234,7 @@ export async function recordCommissionPayment(formData: FormData) {
 }
 
 export async function saveVendorAgreement(formData: FormData) {
-  await requireAdmin();
+  const me = await requireAdmin();
   const supabase = await createClient();
 
   const id = String(formData.get("id") ?? "");
@@ -214,6 +254,12 @@ export async function saveVendorAgreement(formData: FormData) {
 
   let resolvedVendorId = vendor_id;
   if (id) {
+    const { data: prev } = await supabase
+      .from("vendor_agreements")
+      .select("vendor_id, booking_id, agreed_vendor_amount, commission_amount")
+      .eq("id", id)
+      .maybeSingle();
+
     const { data: updated } = await supabase
       .from("vendor_agreements")
       .update({
@@ -231,6 +277,17 @@ export async function saveVendorAgreement(formData: FormData) {
       .select("vendor_id")
       .maybeSingle();
     if (updated?.vendor_id) resolvedVendorId = updated.vendor_id;
+
+    if (prev && (Number(prev.agreed_vendor_amount) !== agreed_vendor_amount || Number(prev.commission_amount) !== commission_amount)) {
+      await supabase.from("expense_audit_logs").insert({
+        actor_id: me.id,
+        action: "update_vendor_agreement",
+        entity_table: "vendor_agreements",
+        record_id: id,
+        old_data: { agreed_vendor_amount: prev.agreed_vendor_amount, commission_amount: prev.commission_amount },
+        new_data: { agreed_vendor_amount, commission_amount, vendor_id: resolvedVendorId, booking_id: prev.booking_id },
+      });
+    }
   } else if (vendor_id && booking_id) {
     const [{ data: b }, { data: v }] = await Promise.all([
       supabase.from("bookings").select("customer_id").eq("id", booking_id).maybeSingle(),
