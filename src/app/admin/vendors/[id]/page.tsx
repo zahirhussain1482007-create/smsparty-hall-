@@ -4,7 +4,8 @@ import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, Metric, PageHeader, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
-import { PAYMENT_MODES, VENDOR_CATEGORIES } from "@/lib/constants";
+import { PAYMENT_MODES, VENDOR_CATEGORIES, paymentModeLabel } from "@/lib/constants";
+import { PaymentMethodTabs } from "@/components/payment-method-tabs";
 import {
   deleteOrDeactivateVendor,
   recordVendorTransaction,
@@ -34,9 +35,15 @@ type UnifiedVendorBooking = {
   commission_received_amount: number;
   payment_status: string;
   commission_status: string;
+  payment_mode: string;
   updated_at: string | null;
   booking: BookingInfo | null;
 };
+
+function extractModeFromNotes(notes?: string | null): string {
+  const m = notes?.match(/\[mode:([a-z_]+)\]/i);
+  return m?.[1] || "upi";
+}
 
 export default async function VendorDetailPage({
   params,
@@ -98,6 +105,7 @@ export default async function VendorDetailPage({
       commission_received_amount: Number(a.commission_received_amount || 0),
       payment_status: a.payment_status,
       commission_status: a.commission_status,
+      payment_mode: extractModeFromNotes((a as { notes?: string | null }).notes),
       updated_at: a.updated_at ?? null,
       booking: (a.bookings as unknown as BookingInfo | null) ?? null,
     });
@@ -117,6 +125,7 @@ export default async function VendorDetailPage({
         commission_received_amount: 0,
         payment_status: "pending",
         commission_status: firstComm?.status ?? "pending",
+        payment_mode: "upi",
         updated_at: null,
         booking: (r.bookings as unknown as BookingInfo | null) ?? null,
       });
@@ -137,6 +146,7 @@ export default async function VendorDetailPage({
         commission_received_amount: 0,
         payment_status: "pending",
         commission_status: "pending",
+        payment_mode: "upi",
         updated_at: null,
         booking: (asg.bookings as unknown as BookingInfo | null) ?? null,
       });
@@ -248,6 +258,7 @@ export default async function VendorDetailPage({
                   <th className={tableCls.th}>Event &amp; Date</th>
                   <th className={tableCls.th}>Total Agreed Amount (₹)</th>
                   <th className={tableCls.th}>Commission Amount (₹)</th>
+                  <th className={tableCls.th}>Payment Method</th>
                   <th className={`${tableCls.th} text-right`}>Save</th>
                 </tr>
               </thead>
@@ -309,6 +320,21 @@ export default async function VendorDetailPage({
                           className={`${inputCls} w-32 py-1.5 text-xs font-semibold`}
                         />
                       </td>
+                      <td className={tableCls.td}>
+                        <select
+                          form={formId}
+                          name="payment_mode"
+                          defaultValue={a.payment_mode}
+                          aria-label="Payment Method"
+                          className={`${inputCls} w-32 py-1.5 text-xs font-medium`}
+                        >
+                          {PAYMENT_MODES.filter(([v]) => v !== "other").map(([v, l]) => (
+                            <option key={v} value={v}>
+                              {l}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
                       <td className={`${tableCls.td} text-right`}>
                         <form id={formId} action={saveVendorAgreement} className="inline">
                           <input type="hidden" name="id" value={a.agreement_id ?? ""} />
@@ -354,27 +380,27 @@ export default async function VendorDetailPage({
       {/* Section 4: Vendor Payments */}
       <Card title="4. Vendor Payments">
         {agreements.length > 0 ? (
-          <form action={recordVendorTransaction} className="mb-5 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <form action={recordVendorTransaction} className="mb-5 space-y-3">
             <input type="hidden" name="vendor_id" value={vendor.id} />
             <input type="hidden" name="kind" value="vendor_payment" />
-            <select name="agreement_id" required className={inputCls}>
-              <option value="" disabled>Select Booking *</option>
-              {agreements.map((a) => {
-                const b = a.bookings as unknown as { booking_no: number; event_category: string } | null;
-                return (
-                  <option key={a.id} value={a.id}>
-                    SMS{String(b?.booking_no ?? 0).padStart(3, "0")} — {b?.event_category ?? "Event"}
-                  </option>
-                );
-              })}
-            </select>
-            <input name="amount" type="number" min={1} step="0.01" required placeholder="Amount Paid (₹) *" className={inputCls} />
-            <input name="payment_date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} className={inputCls} />
-            <select name="payment_mode" defaultValue="upi" className={inputCls}>
-              {PAYMENT_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-            <input name="transaction_reference" placeholder="Transaction Reference" className={inputCls} />
-            <button className={btn.primary}>Record Payment</button>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <select name="agreement_id" required className={inputCls}>
+                <option value="" disabled>Select Booking *</option>
+                {agreements.map((a) => {
+                  const b = a.bookings as unknown as { booking_no: number; event_category: string } | null;
+                  return (
+                    <option key={a.id} value={a.id}>
+                      SMS{String(b?.booking_no ?? 0).padStart(3, "0")} — {b?.event_category ?? "Event"}
+                    </option>
+                  );
+                })}
+              </select>
+              <input name="amount" type="number" min={1} step="0.01" required placeholder="Amount Paid (₹) *" className={inputCls} />
+              <input name="payment_date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} className={inputCls} />
+              <input name="transaction_reference" placeholder="Transaction Reference" className={inputCls} />
+              <button className={btn.primary}>Record Payment</button>
+            </div>
+            <PaymentMethodTabs name="payment_mode" defaultValue="upi" label="Payment Method" />
           </form>
         ) : unifiedBookings.length > 0 ? (
           <p className="mb-4 text-xs text-muted">
@@ -403,7 +429,7 @@ export default async function VendorDetailPage({
                       <td className={tableCls.td}>{fmtDate(t.payment_date)}</td>
                       <td className={tableCls.td}>SMS{String(b?.booking_no ?? 0).padStart(3, "0")} ({b?.event_category ?? ""})</td>
                       <td className={`${tableCls.td} text-xs text-muted`}>
-                        <span className="uppercase">{t.payment_mode}</span>
+                        <span className="rounded bg-plum/10 px-2 py-0.5 font-medium text-plum">{paymentModeLabel(t.payment_mode)}</span>
                         {t.transaction_reference ? ` · ${t.transaction_reference}` : ""}
                       </td>
                       <td className={`${tableCls.td} money text-right font-bold text-plum`}>{inr(Number(t.amount))}</td>
@@ -434,27 +460,27 @@ export default async function VendorDetailPage({
         </div>
 
         {agreements.length > 0 && (
-          <form action={recordVendorTransaction} className="mb-5 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <form action={recordVendorTransaction} className="mb-5 space-y-3">
             <input type="hidden" name="vendor_id" value={vendor.id} />
             <input type="hidden" name="kind" value="commission_receipt" />
-            <select name="agreement_id" required className={inputCls}>
-              <option value="" disabled>Select Booking *</option>
-              {agreements.map((a) => {
-                const b = a.bookings as unknown as { booking_no: number; event_category: string } | null;
-                return (
-                  <option key={a.id} value={a.id}>
-                    SMS{String(b?.booking_no ?? 0).padStart(3, "0")} — {b?.event_category ?? "Event"}
-                  </option>
-                );
-              })}
-            </select>
-            <input name="amount" type="number" min={1} step="0.01" required placeholder="Commission Received (₹) *" className={inputCls} />
-            <input name="payment_date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} className={inputCls} />
-            <select name="payment_mode" defaultValue="upi" className={inputCls}>
-              {PAYMENT_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-            <input name="transaction_reference" placeholder="Payment Reference" className={inputCls} />
-            <button className={btn.royal}>Record Commission</button>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <select name="agreement_id" required className={inputCls}>
+                <option value="" disabled>Select Booking *</option>
+                {agreements.map((a) => {
+                  const b = a.bookings as unknown as { booking_no: number; event_category: string } | null;
+                  return (
+                    <option key={a.id} value={a.id}>
+                      SMS{String(b?.booking_no ?? 0).padStart(3, "0")} — {b?.event_category ?? "Event"}
+                    </option>
+                  );
+                })}
+              </select>
+              <input name="amount" type="number" min={1} step="0.01" required placeholder="Commission Received (₹) *" className={inputCls} />
+              <input name="payment_date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} className={inputCls} />
+              <input name="transaction_reference" placeholder="Payment Reference" className={inputCls} />
+              <button className={btn.royal}>Record Commission</button>
+            </div>
+            <PaymentMethodTabs name="payment_mode" defaultValue="upi" label="Commission Payment Method" />
           </form>
         )}
 
@@ -479,7 +505,7 @@ export default async function VendorDetailPage({
                       <td className={tableCls.td}>{fmtDate(t.payment_date)}</td>
                       <td className={tableCls.td}>SMS{String(b?.booking_no ?? 0).padStart(3, "0")} ({b?.event_category ?? ""})</td>
                       <td className={`${tableCls.td} text-xs text-muted`}>
-                        <span className="uppercase">{t.payment_mode}</span>
+                        <span className="rounded bg-plum/10 px-2 py-0.5 font-medium text-plum">{paymentModeLabel(t.payment_mode)}</span>
                         {t.transaction_reference ? ` · ${t.transaction_reference}` : ""}
                       </td>
                       <td className={`${tableCls.td} money text-right font-bold text-emerald-700`}>{inr(Number(t.amount))}</td>

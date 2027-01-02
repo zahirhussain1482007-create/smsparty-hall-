@@ -5,7 +5,16 @@ import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, PageHeader, btn, fmtDate, inr } from "@/components/ui";
 import { BOOKING_STYLE, type BookingStatus } from "@/lib/constants";
-import { DEFAULT_FLOORS, DEFAULT_ROOM_PRICING, derivePaymentStatus, type BookingSession } from "@/lib/booking-pricing";
+import {
+  decodeAllocationMeta,
+  DEFAULT_FLOORS,
+  DEFAULT_ROOM_PRICING,
+  derivePaymentStatus,
+  getComplimentaryRooms,
+  inferFloorsAndRoomsFromAmount,
+  inferSessionFromTimes,
+  type BookingSession,
+} from "@/lib/booking-pricing";
 import { BookingEditDeleteClient } from "./edit-delete-client";
 
 export default async function BookingDetailPage({
@@ -51,10 +60,15 @@ export default async function BookingDetailPage({
   const pending = Math.max(Number(balRes.data?.pending_balance ?? finalAmount), 0);
   const payStatus = derivePaymentStatus(finalAmount, net);
 
-  const floorIds = Array.from(new Set((bFloorsRes.data ?? []).map((f) => f.floor_id)));
-  const floorNames = Array.from(
+  const { meta: allocMeta, cleanNotes } = decodeAllocationMeta(b.notes);
+
+  const dbFloorIds = Array.from(new Set((bFloorsRes.data ?? []).map((f) => f.floor_id)));
+  const dbFloorNames = Array.from(
     new Set((bFloorsRes.data ?? []).map((f) => (f.floors as unknown as { name: string } | null)?.name).filter(Boolean)),
   );
+  const floorIds = dbFloorIds.length ? dbFloorIds : (allocMeta?.floorIds ?? []);
+  const floorNames = dbFloorNames.length ? dbFloorNames : (allocMeta?.floorNames ?? []);
+
   const floors = floorsRes.data?.length
     ? floorsRes.data.map((f) => ({ ...f, base_rate: Number(f.base_rate) }))
     : DEFAULT_FLOORS;
@@ -66,6 +80,50 @@ export default async function BookingDetailPage({
       }
     : DEFAULT_ROOM_PRICING;
 
+  const resolvedSession: BookingSession =
+    (b.session_type as BookingSession) ||
+    allocMeta?.session ||
+    inferSessionFromTimes(b.start_at, b.end_at);
+
+  const inferred =
+    floorNames.length === 0
+      ? inferFloorsAndRoomsFromAmount({
+          totalAmount: finalAmount,
+          session: resolvedSession,
+          floors,
+          acRoomPrice: roomPricing.ac_room_price,
+          nonAcRoomPrice: roomPricing.non_ac_room_price,
+        })
+      : null;
+
+  const resolvedFloorIds = floorIds.length ? floorIds : (inferred?.floorIds ?? []);
+  const resolvedFloorNames = floorNames.length ? floorNames : (inferred?.floorNames ?? []);
+
+  const resolvedCompRooms =
+    b.complimentary_rooms != null
+      ? Number(b.complimentary_rooms)
+      : allocMeta?.complimentaryRooms != null
+        ? allocMeta.complimentaryRooms
+        : getComplimentaryRooms(
+            b.event_category,
+            resolvedFloorIds.length === 0 || resolvedFloorIds.length >= floors.length
+              ? undefined
+              : roomPricing.two_room_event_types,
+          );
+
+  const resolvedAcRooms =
+    b.ac_rooms != null
+      ? Number(b.ac_rooms)
+      : allocMeta?.acRooms != null
+        ? allocMeta.acRooms
+        : (inferred?.acRooms ?? 0);
+  const resolvedNonAcRooms =
+    b.non_ac_rooms != null
+      ? Number(b.non_ac_rooms)
+      : allocMeta?.nonAcRooms != null
+        ? allocMeta.nonAcRooms
+        : (inferred?.nonAcRooms ?? 0);
+
   const vendorIds = (assignRes.data ?? [])
     .map((a) => (a.vendors as unknown as { id: string } | null)?.id)
     .filter((v): v is string => Boolean(v));
@@ -74,7 +132,7 @@ export default async function BookingDetailPage({
     <div className="space-y-6">
       <PageHeader
         title={`Booking #${String(b.booking_no).padStart(3, "0")} — ${c.full_name}`}
-        subtitle={`${b.event_category} · ${floorNames.length ? floorNames.join(", ") : h.name} · ${fmtDate(b.start_at)}`}
+        subtitle={`${b.event_category} · ${resolvedFloorNames.length ? resolvedFloorNames.join(", ") : h.name} · ${fmtDate(b.start_at)}`}
         action={
           <div className="flex flex-wrap gap-2">
             {bRecRes.data && (
@@ -88,21 +146,24 @@ export default async function BookingDetailPage({
               booking={{
                 id: b.id,
                 booking_no: b.booking_no,
+                status: b.status,
+                total_amount: finalAmount,
+                total_paid: net,
                 customer_id: c.id,
                 customer_name: c.full_name,
                 customer_phone: c.phone,
                 customer_email: c.email,
                 event_category: b.event_category,
                 event_date: b.start_at.slice(0, 10),
-                session: (b.session_type as BookingSession) || "morning",
-                floor_ids: floorIds,
+                session: resolvedSession,
+                floor_ids: resolvedFloorIds,
                 guest_count: b.guest_count,
-                ac_rooms: b.ac_rooms ?? 0,
-                non_ac_rooms: b.non_ac_rooms ?? 0,
+                ac_rooms: resolvedAcRooms,
+                non_ac_rooms: resolvedNonAcRooms,
                 other_charges: Number(b.other_charges ?? 0),
                 discount_amount: Number(b.discount_amount ?? 0),
                 vendor_ids: vendorIds,
-                notes: b.notes,
+                notes: cleanNotes,
               }}
               floors={floors}
               roomPricing={roomPricing}
@@ -125,13 +186,13 @@ export default async function BookingDetailPage({
             <dl className="grid gap-4 sm:grid-cols-2">
               {[
                 ["Customer", `${c.full_name} (${c.phone})`],
-                ["Selected Floors", floorNames.length ? floorNames.join(", ") : h.name],
-                ["Session", b.session_type ? `${b.session_type} session` : "Full day"],
+                ["Selected Floors", resolvedFloorNames.length ? resolvedFloorNames.join(", ") : h.name],
+                ["Session", resolvedSession === "both" ? "Morning & Evening (Full day)" : `${resolvedSession} session`],
                 ["Event Category", b.event_category],
                 ["Event Date", fmtDate(b.start_at)],
                 ["Guest Count", b.guest_count ? String(b.guest_count) : "—"],
-                ["Complimentary Rooms", `${b.complimentary_rooms ?? 0} (₹0)`],
-                ["Additional Rooms", `${b.ac_rooms ?? 0} AC · ${b.non_ac_rooms ?? 0} Non-AC`],
+                ["Complimentary Rooms", `${resolvedCompRooms} (₹0)`],
+                ["Additional Rooms", `${resolvedAcRooms} AC · ${resolvedNonAcRooms} Non-AC`],
               ].map(([k, v]) => (
                 <div key={k}>
                   <dt className="text-xs uppercase tracking-wide text-muted">{k}</dt>
@@ -139,10 +200,10 @@ export default async function BookingDetailPage({
                 </div>
               ))}
             </dl>
-            {b.notes && (
+            {cleanNotes && (
               <div className="mt-4 border-t border-champagne/40 pt-3">
                 <p className="text-xs uppercase tracking-wide text-muted">Notes</p>
-                <p className="mt-1 whitespace-pre-wrap text-sm">{b.notes}</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm">{cleanNotes}</p>
               </div>
             )}
           </Card>

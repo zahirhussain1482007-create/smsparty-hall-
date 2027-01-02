@@ -1,3 +1,69 @@
+import { isBankPaymentMode } from "./constants";
+
+export type PaymentCollectionSummary = {
+  grossBank: number;
+  grossCash: number;
+  grossTotal: number;
+  bankRefunds: number;
+  cashRefunds: number;
+  totalRefunds: number;
+  netBank: number;
+  netCash: number;
+  totalNet: number;
+  byMode: Record<string, { gross: number; refund: number; net: number; count: number }>;
+};
+
+export function computePaymentCollectionSummary(
+  payments: { kind: string; mode: string; amount: number | string }[],
+): PaymentCollectionSummary {
+  let grossBank = 0;
+  let grossCash = 0;
+  let bankRefunds = 0;
+  let cashRefunds = 0;
+  const byMode: Record<string, { gross: number; refund: number; net: number; count: number }> = {};
+
+  for (const p of payments) {
+    const amt = Number(p.amount || 0);
+    const mode = p.mode || "other";
+    const isBank = isBankPaymentMode(mode);
+    const isRefund = p.kind === "refund";
+
+    if (!byMode[mode]) byMode[mode] = { gross: 0, refund: 0, net: 0, count: 0 };
+    byMode[mode].count += 1;
+
+    if (isRefund) {
+      byMode[mode].refund += amt;
+      byMode[mode].net -= amt;
+      if (isBank) bankRefunds += amt;
+      else cashRefunds += amt;
+    } else {
+      byMode[mode].gross += amt;
+      byMode[mode].net += amt;
+      if (isBank) grossBank += amt;
+      else grossCash += amt;
+    }
+  }
+
+  const grossTotal = grossBank + grossCash;
+  const totalRefunds = bankRefunds + cashRefunds;
+  const netBank = grossBank - bankRefunds;
+  const netCash = grossCash - cashRefunds;
+  const totalNet = netBank + netCash;
+
+  return {
+    grossBank,
+    grossCash,
+    grossTotal,
+    bankRefunds,
+    cashRefunds,
+    totalRefunds,
+    netBank,
+    netCash,
+    totalNet,
+    byMode,
+  };
+}
+
 export type RawPaymentRow = {
   id: string;
   txn_no: number;

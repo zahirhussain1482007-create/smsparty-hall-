@@ -16,12 +16,12 @@ export const inputCls =
 
 export const tableCls = {
   wrap: "overflow-x-auto rounded-xl border border-champagne/50 bg-white/90 shadow-sm",
-  table: "w-full text-left text-sm",
+  table: "w-full text-left text-[13.5px]",
   thead: "bg-[#302039] text-xs uppercase tracking-wider text-white",
-  th: "px-5 py-3.5 font-semibold",
+  th: "whitespace-nowrap px-4 py-3 font-semibold",
   tbody: "divide-y divide-champagne/40 bg-white",
   tr: "even:bg-ivory/50 hover:bg-[#E9E2ED]/30 transition-colors",
-  td: "px-5 py-3.5 align-middle",
+  td: "px-4 py-3 align-middle",
 };
 
 export function Card({ children, className, title, action }: {
@@ -30,8 +30,8 @@ export function Card({ children, className, title, action }: {
   return (
     <section className={clsx("rounded-xl border border-champagne/50 bg-white/90 shadow-sm backdrop-blur-sm", className)}>
       {title && (
-        <header className="flex items-center justify-between border-b border-champagne/40 px-5 py-3.5">
-          <h2 className="font-heading text-base font-semibold text-plum">{title}</h2>
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-champagne/40 px-5 py-3.5">
+          <h2 className="font-heading text-[16px] font-semibold leading-snug text-plum">{title}</h2>
           {action}
         </header>
       )}
@@ -112,8 +112,8 @@ export function PageHeader({ title, subtitle, action }: {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-semibold text-plum">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+        <h1 className="text-2xl font-semibold leading-tight text-plum md:text-[26px]">{title}</h1>
+        {subtitle && <p className="mt-1 text-[13.5px] leading-snug text-muted">{subtitle}</p>}
       </div>
       {action}
     </div>

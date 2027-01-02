@@ -798,6 +798,7 @@ export type ConsolidatedExpenseItemInput = {
   unit_name?: string | null;
   unit_rate?: number | null;
   amount: number;
+  payment_mode?: string;
   payment_status: "paid" | "pending";
   notes?: string | null;
 };
@@ -805,7 +806,7 @@ export type ConsolidatedExpenseItemInput = {
 export async function saveConsolidatedFunctionExpenses(payload: {
   booking_id: string;
   payment_date: string;
-  payment_mode: string;
+  payment_mode?: string;
   statement_notes?: string;
   items: ConsolidatedExpenseItemInput[];
 }): Promise<{ ok: boolean; error?: string }> {
@@ -864,7 +865,7 @@ export async function saveConsolidatedFunctionExpenses(payload: {
       unit_name: item.expense_type === "quantity" ? item.unit_name ?? null : null,
       unit_rate: item.expense_type === "quantity" ? item.unit_rate ?? null : null,
       amount: item.amount,
-      payment_mode: payload.payment_mode || "cash",
+      payment_mode: item.payment_mode || payload.payment_mode || "cash",
       payment_date: payload.payment_date || nowIso.slice(0, 10),
       payment_status: item.payment_status === "pending" ? "pending" : "paid",
       notes: item.notes?.trim() || null,

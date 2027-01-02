@@ -257,7 +257,11 @@ export async function saveVendorAgreement(formData: FormData) {
   const commission_received_amount = Math.max(0, Number(formData.get("commission_received_amount")) || 0);
   const commission_status = String(formData.get("commission_status") ?? "pending");
   const payment_status = String(formData.get("payment_status") ?? "pending");
-  const notes = String(formData.get("notes") ?? "").trim() || null;
+  const payment_mode = String(formData.get("payment_mode") ?? "").trim();
+  const rawNotes = String(formData.get("notes") ?? "").trim().replace(/\s*\[mode:[a-z_]+\]/gi, "").trim();
+  const notes = payment_mode
+    ? [rawNotes, `[mode:${payment_mode}]`].filter(Boolean).join(" ")
+    : rawNotes || null;
 
   let resolvedVendorId = vendor_id;
   let resolvedBookingId = booking_id;

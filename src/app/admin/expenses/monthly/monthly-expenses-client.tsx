@@ -4,6 +4,8 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Pencil, Trash2, X, FileText, CheckCircle2, Clock } from "lucide-react";
 import { Card, EmptyState, Metric, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
+import { PaymentMethodTabs } from "@/components/payment-method-tabs";
+import { PAYMENT_MODES, paymentModeLabel } from "@/lib/constants";
 import { deleteMonthlyExpense, saveMonthlyExpense } from "../actions";
 
 export interface MonthlyExpenseRow {
@@ -36,14 +38,6 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-const PAYMENT_MODES = [
-  { value: "cash", label: "Cash" },
-  { value: "upi", label: "UPI" },
-  { value: "bank_transfer", label: "Bank Transfer" },
-  { value: "cheque", label: "Cheque" },
-  { value: "card", label: "Card" },
-];
-
 export function MonthlyExpensesClient({
   initialRows,
   categories,
@@ -61,6 +55,9 @@ export function MonthlyExpensesClient({
   const [filterMonth, setFilterMonth] = useState<string>(selectedMonth ? String(selectedMonth) : "all");
   const [filterYear, setFilterYear] = useState<string>(selectedYear ? String(selectedYear) : "all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [filterMode, setFilterMode] = useState<string>("all");
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
   const [search, setSearch] = useState("");
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -83,13 +80,17 @@ export function MonthlyExpensesClient({
       if (filterMonth !== "all" && r.month !== Number(filterMonth)) return false;
       if (filterYear !== "all" && r.year !== Number(filterYear)) return false;
       if (filterStatus !== "all" && r.payment_status !== filterStatus) return false;
+      if (filterMode !== "all" && r.payment_mode !== filterMode) return false;
+      const d = r.payment_date || `${r.year}-${String(r.month).padStart(2, "0")}-01`;
+      if (dateFrom && d < dateFrom) return false;
+      if (dateTo && d > dateTo) return false;
       if (q) {
         const hay = `${r.category_name} ${r.payee_name} ${r.bill_number ?? ""} ${r.notes ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [initialRows, activeTab, filterMonth, filterYear, filterStatus, search]);
+  }, [initialRows, activeTab, filterMonth, filterYear, filterStatus, filterMode, dateFrom, dateTo, search]);
 
   const metrics = useMemo(() => {
     let total = 0;
@@ -256,6 +257,37 @@ export function MonthlyExpensesClient({
               </select>
             </div>
             <div>
+              <label className="mb-1 block text-xs font-medium text-[#50365F]">Payment Method</label>
+              <select
+                value={filterMode}
+                onChange={(e) => setFilterMode(e.target.value)}
+                className={`${inputCls} w-36`}
+              >
+                <option value="all">All Methods</option>
+                {PAYMENT_MODES.map(([v, l]) => (
+                  <option key={v} value={v}>{l}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#50365F]">From Date</label>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className={`${inputCls} w-auto`}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#50365F]">To Date</label>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className={`${inputCls} w-auto`}
+              />
+            </div>
+            <div>
               <label className="mb-1 block text-xs font-medium text-[#50365F]">Search</label>
               <input
                 type="text"
@@ -325,7 +357,11 @@ export function MonthlyExpensesClient({
                     </td>
                     <td className={`${tableCls.td} font-semibold text-[#302039]`}>{inr(row.amount)}</td>
                     <td className={tableCls.td}>{row.payment_date ? fmtDate(row.payment_date) : "—"}</td>
-                    <td className={`${tableCls.td} capitalize`}>{row.payment_mode.replace("_", " ")}</td>
+                    <td className={tableCls.td}>
+                    <span className="rounded bg-plum/10 px-2 py-0.5 text-xs font-medium text-plum">
+                      {paymentModeLabel(row.payment_mode)}
+                    </span>
+                  </td>
                     <td className={tableCls.td}>
                       {row.payment_status === "paid" ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
@@ -490,19 +526,12 @@ export function MonthlyExpensesClient({
                   </select>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[#302039]">Payment Mode</label>
-                  <select
+                <div className="sm:col-span-2">
+                  <PaymentMethodTabs
                     name="payment_mode"
                     defaultValue={editing?.payment_mode ?? "cash"}
-                    className={inputCls}
-                  >
-                    {PAYMENT_MODES.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                    label="Payment Method"
+                  />
                 </div>
 
                 <div>

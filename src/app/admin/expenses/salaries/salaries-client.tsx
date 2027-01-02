@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { Card, EmptyState, Metric, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
+import { PaymentMethodTabs } from "@/components/payment-method-tabs";
+import { PAYMENT_MODES, paymentModeLabel } from "@/lib/constants";
 import {
   generateSalariesAction,
   markSalaryPaid,
@@ -63,14 +65,6 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-const PAYMENT_MODES = [
-  { value: "bank_transfer", label: "Bank Transfer" },
-  { value: "cash", label: "Cash" },
-  { value: "upi", label: "UPI" },
-  { value: "cheque", label: "Cheque" },
-  { value: "card", label: "Card" },
-];
-
 function ordinal(n: number) {
   const s = ["th", "st", "nd", "rd"];
   const v = n % 100;
@@ -95,6 +89,10 @@ export function SalariesClient({
   const [filterMonth, setFilterMonth] = useState<number>(initialMonth);
   const [filterYear, setFilterYear] = useState<number>(initialYear);
   const [filterEmpId, setFilterEmpId] = useState<string>("all");
+  const [nameQuery, setNameQuery] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "pending">("all");
+  const [modeFilter, setModeFilter] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -115,8 +113,19 @@ export function SalariesClient({
   }, [records, initialYear]);
 
   const monthRecords = useMemo(
-    () => records.filter((r) => r.month === filterMonth && r.year === filterYear),
-    [records, filterMonth, filterYear]
+    () =>
+      records.filter((r) => {
+        if (r.month !== filterMonth || r.year !== filterYear) return false;
+        if (nameQuery.trim()) {
+          const q = nameQuery.trim().toLowerCase();
+          if (!(r.employees?.name ?? "").toLowerCase().includes(q) && !(r.employees?.role_title ?? "").toLowerCase().includes(q)) return false;
+        }
+        if (dateFilter && r.due_date !== dateFilter && r.payment_date !== dateFilter) return false;
+        if (statusFilter !== "all" && r.payment_status !== statusFilter) return false;
+        if (modeFilter && r.payment_mode !== modeFilter) return false;
+        return true;
+      }),
+    [records, filterMonth, filterYear, nameQuery, dateFilter, statusFilter, modeFilter]
   );
 
   const activeEmployees = useMemo(() => employees.filter((e) => e.is_active), [employees]);
@@ -312,18 +321,56 @@ export function SalariesClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {(tab === "dashboard") && (
-              <select
-                value={filterMonth}
-                onChange={(e) => setFilterMonth(Number(e.target.value))}
-                className={`${inputCls} w-36`}
-              >
-                {MONTHS.map((m, idx) => (
-                  <option key={m} value={idx + 1}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+            {tab === "dashboard" && (
+              <>
+                <input
+                  type="text"
+                  value={nameQuery}
+                  onChange={(e) => setNameQuery(e.target.value)}
+                  placeholder="Search employee name..."
+                  aria-label="Search employee name"
+                  className={`${inputCls} w-44`}
+                />
+                <input
+                  type="date"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  aria-label="Filter by date"
+                  className={`${inputCls} w-auto`}
+                />
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as "all" | "paid" | "pending")}
+                  aria-label="Filter by status"
+                  className={`${inputCls} w-auto`}
+                >
+                  <option value="all">All Status</option>
+                  <option value="paid">Paid</option>
+                  <option value="pending">Pending</option>
+                </select>
+                <select
+                  value={modeFilter}
+                  onChange={(e) => setModeFilter(e.target.value)}
+                  aria-label="Filter by payment method"
+                  className={`${inputCls} w-auto`}
+                >
+                  <option value="">All Methods</option>
+                  {PAYMENT_MODES.map(([v, l]) => (
+                    <option key={v} value={v}>{l}</option>
+                  ))}
+                </select>
+                <select
+                  value={filterMonth}
+                  onChange={(e) => setFilterMonth(Number(e.target.value))}
+                  className={`${inputCls} w-32`}
+                >
+                  {MONTHS.map((m, idx) => (
+                    <option key={m} value={idx + 1}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
             <select
               value={filterYear}
@@ -612,7 +659,9 @@ export function SalariesClient({
                       <td className={tableCls.td}>{r.due_date ? fmtDate(r.due_date) : "—"}</td>
                       <td className={tableCls.td}>{r.payment_date ? fmtDate(r.payment_date) : "—"}</td>
                       <td className={tableCls.td}>
-                        <span className="capitalize">{r.payment_mode.replace("_", " ")}</span>
+                        <span className="rounded bg-plum/10 px-2 py-0.5 text-xs font-medium text-plum">
+                          {paymentModeLabel(r.payment_mode)}
+                        </span>
                         {r.transaction_reference && (
                           <span className="ml-1.5 text-xs text-muted">({r.transaction_reference})</span>
                         )}
@@ -688,14 +737,11 @@ export function SalariesClient({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-plum">Payment Mode *</label>
-                <select name="payment_mode" defaultValue={payModal.payment_mode || "bank_transfer"} className={inputCls}>
-                  {PAYMENT_MODES.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+                <PaymentMethodTabs
+                  name="payment_mode"
+                  defaultValue={payModal.payment_mode || "bank_transfer"}
+                  label="Payment Method *"
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-plum">Transaction Reference (optional)</label>
@@ -861,19 +907,12 @@ export function SalariesClient({
                     className={inputCls}
                   />
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-plum">Preferred Payment Mode</label>
-                  <select
+                <div className="sm:col-span-2">
+                  <PaymentMethodTabs
                     name="payment_mode_preference"
                     defaultValue={empModal.editing?.payment_mode_preference ?? "bank_transfer"}
-                    className={inputCls}
-                  >
-                    {PAYMENT_MODES.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                    label="Preferred Payment Method"
+                  />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-plum">Joining Date *</label>

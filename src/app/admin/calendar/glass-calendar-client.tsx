@@ -3,9 +3,10 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Check, ChevronLeft, ChevronRight, Clock, Edit3, ExternalLink, Plus, X } from "lucide-react";
+import { Ban, Check, ChevronLeft, ChevronRight, Clock, Edit3, ExternalLink, Plus, X } from "lucide-react";
 import { clsx } from "clsx";
 import { btn, fmtDate, inputCls, inr } from "@/components/ui";
+import { BookingCancellationModal } from "@/components/booking-cancellation-modal";
 import { BookingDrawer, type BookedFloorSlot, type BookingConfirmedInfo, type StaffHall, type StaffVendor } from "@/app/staff/booking-drawer";
 import type { FloorConfig, RoomPricingConfig } from "@/lib/booking-pricing";
 
@@ -28,6 +29,11 @@ export type GlassBookingItem = {
   payment_status: "Pending" | "Fully Paid" | "Overpaid";
   vendors: string[];
   vendor_links?: { id: string; name: string }[];
+  cancellation_date?: string | null;
+  cancellation_reason?: string | null;
+  refund_amount?: number | null;
+  non_refundable_amount?: number | null;
+  refund_status?: string | null;
 };
 
 const TIME_SLOTS = [
@@ -71,6 +77,7 @@ export function GlassCalendarClient({
   });
 
   const [selectedBooking, setSelectedBooking] = useState<GlassBookingItem | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<GlassBookingItem | null>(null);
   const [confirmedModal, setConfirmedModal] = useState<BookingConfirmedInfo | null>(null);
   const [highlightedDate, setHighlightedDate] = useState<string | null>(null);
   const [highlightedBookingId, setHighlightedBookingId] = useState<string | null>(null);
@@ -118,6 +125,7 @@ export function GlassCalendarClient({
     const eMs = new Date(`${isoDate}T${endT}`).getTime();
     return bookings.find(
       (x) =>
+        x.status !== "cancelled" &&
         x.hall_id === hallId &&
         x.start_at.slice(0, 10) === isoDate &&
         new Date(x.start_at).getTime() < eMs &&
@@ -247,7 +255,7 @@ export function GlassCalendarClient({
               const dayBookings = bookings.filter(
                 (b) => b.start_at.slice(0, 10) === iso && (!hallFilter || b.hall_id === hallFilter),
               );
-              const busyHallIds = new Set(dayBookings.map((b) => b.hall_id));
+              const busyHallIds = new Set(dayBookings.filter((b) => b.status !== "cancelled").map((b) => b.hall_id));
               const freeCount = Math.max(visibleHalls.length - busyHallIds.size, 0);
               const freeHall = visibleHalls.find((h) => !busyHallIds.has(h.id));
               const isSelected = selectedDate === iso;
@@ -293,10 +301,11 @@ export function GlassCalendarClient({
                     )}
                   </div>
 
-                  {/* Compact Premium Plum Booking Cards */}
+                  {/* Compact Premium Plum / Red Cancelled Booking Cards */}
                   <div className="mt-2 space-y-1.5">
                     {dayBookings.slice(0, 2).map((b) => {
-                      const isSpecial = b.notes?.includes("[Special Event") || b.status === "completed";
+                      const isCancelled = b.status === "cancelled";
+                      const isSpecial = !isCancelled && (b.notes?.includes("[Special Event") || b.status === "completed");
                       const isNew = highlightedBookingId === b.id;
                       return (
                         <button
@@ -308,19 +317,30 @@ export function GlassCalendarClient({
                             setSelectedBooking(b);
                           }}
                           className={clsx(
-                            "w-full rounded-lg border border-white/15 px-2 py-1.5 text-left text-white shadow-xs transition-transform hover:scale-[1.01]",
-                            isSpecial ? "bg-[#50365F]" : "bg-[#302039]",
+                            "w-full rounded-lg border px-2 py-1.5 text-left text-white shadow-xs transition-transform hover:scale-[1.01]",
+                            isCancelled
+                              ? "border-red-300/50 bg-red-700"
+                              : isSpecial
+                                ? "border-white/15 bg-[#50365F]"
+                                : "border-white/15 bg-[#302039]",
                             isNew && "ring-2 ring-emerald-400",
                           )}
                         >
                           <div className="flex items-center gap-1">
-                            <span className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-emerald-500">
-                              <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />
-                            </span>
+                            {isCancelled ? (
+                              <span className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-white/20">
+                                <Ban className="h-2.5 w-2.5 text-white" strokeWidth={2.5} />
+                              </span>
+                            ) : (
+                              <span className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-emerald-500">
+                                <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />
+                              </span>
+                            )}
                             <span className="truncate text-[11px] font-semibold">{b.customer_name}</span>
                           </div>
-                          <p className="mt-0.5 truncate text-[10px] text-champagne">
-                            {b.event_category} · {new Date(b.start_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                          <p className={clsx("mt-0.5 truncate text-[10px]", isCancelled ? "text-red-100" : "text-champagne")}>
+                            {isCancelled ? "Cancelled" : b.event_category} ·{" "}
+                            {new Date(b.start_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
                           </p>
                         </button>
                       );
@@ -524,6 +544,20 @@ export function GlassCalendarClient({
               <div className="rounded-xl border border-champagne/50 bg-ivory/80 p-4 text-sm">
                 <dl className="space-y-2.5">
                   <div className="flex justify-between">
+                    <dt className="text-muted">Booking Status</dt>
+                    <dd>
+                      {selectedBooking.status === "cancelled" ? (
+                        <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+                          Cancelled
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                          Confirmed
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
                     <dt className="text-muted">Event Type</dt>
                     <dd className="font-medium text-plum">{selectedBooking.event_category}</dd>
                   </div>
@@ -579,6 +613,50 @@ export function GlassCalendarClient({
                 </dl>
               </div>
 
+              {selectedBooking.status === "cancelled" && (
+                <div className="rounded-xl border border-red-200 bg-red-50/80 p-4 text-sm">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-red-800">
+                      Cancellation &amp; Refund Details
+                    </span>
+                    <span
+                      className={clsx(
+                        "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                        selectedBooking.refund_status === "refund_completed"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-gray-200 text-gray-700",
+                      )}
+                    >
+                      {selectedBooking.refund_status === "refund_completed"
+                        ? "Refund Completed"
+                        : (selectedBooking.refund_amount ?? 0) > 0
+                          ? "Not Yet Processed"
+                          : "No Refund"}
+                    </span>
+                  </div>
+                  <dl className="space-y-1.5 text-xs sm:text-sm">
+                    <div className="flex justify-between">
+                      <dt className="text-red-700">Refund Amount</dt>
+                      <dd className="money font-semibold text-red-800">{inr(selectedBooking.refund_amount ?? 0)}</dd>
+                    </div>
+                    <div className="flex justify-between">
+                      <dt className="text-red-700">Non-refundable</dt>
+                      <dd className="money font-semibold text-plum">
+                        {inr(
+                          selectedBooking.non_refundable_amount ??
+                            Math.max(0, selectedBooking.total_amount - (selectedBooking.refund_amount ?? 0)),
+                        )}
+                      </dd>
+                    </div>
+                    {selectedBooking.cancellation_reason && (
+                      <div className="pt-1 text-xs text-red-800">
+                        <span className="font-semibold">Reason:</span> {selectedBooking.cancellation_reason}
+                      </div>
+                    )}
+                  </dl>
+                </div>
+              )}
+
               <div className="rounded-xl border border-champagne/50 bg-white p-4 text-sm">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted">Additional Services &amp; Vendors</p>
                 {selectedBooking.vendor_links?.length ? (
@@ -614,9 +692,20 @@ export function GlassCalendarClient({
                   <ExternalLink className="h-4 w-4" />View Details
                 </Link>
               )}
-              <Link href={`${paymentsPath}?booking=${selectedBooking.id}`} className={`${btn.primary} flex-1`}>
-                <Edit3 className="h-4 w-4" />Record Payment
-              </Link>
+              {selectedBooking.status !== "cancelled" && (
+                <Link href={`${paymentsPath}?booking=${selectedBooking.id}`} className={`${btn.primary} flex-1`}>
+                  <Edit3 className="h-4 w-4" />Record Payment
+                </Link>
+              )}
+              {!isStaffPortal && selectedBooking.status !== "cancelled" && (
+                <button
+                  type="button"
+                  onClick={() => setCancelTarget(selectedBooking)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-sm font-semibold text-red-700 transition-colors hover:bg-red-100"
+                >
+                  <Ban className="h-4 w-4" />Cancel Booking
+                </button>
+              )}
             </footer>
           </aside>
         </div>
@@ -761,12 +850,13 @@ export function GlassCalendarClient({
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Event</th>
                   <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Vendor</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-champagne/30">
                 {bookings.slice(0, 30).map((b) => (
-                  <tr key={b.id} className="hover:bg-ivory/60">
+                  <tr key={b.id} className={clsx("hover:bg-ivory/60", b.status === "cancelled" && "bg-red-50/40")}>
                     <td className="px-4 py-3 font-semibold text-plum">
                       <Link href={`/admin/bookings/${b.id}`} className="underline hover:text-royal">
                         SMS{String(b.booking_no).padStart(3, "0")}
@@ -775,6 +865,17 @@ export function GlassCalendarClient({
                     <td className="px-4 py-3 text-plum">{b.customer_name}</td>
                     <td className="px-4 py-3 text-plum">{b.event_category}</td>
                     <td className="px-4 py-3 text-muted">{fmtDate(b.start_at)}</td>
+                    <td className="px-4 py-3">
+                      {b.status === "cancelled" ? (
+                        <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+                          Cancelled
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                          Confirmed
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       {b.vendor_links?.length ? (
                         <div className="flex flex-wrap gap-1.5">
@@ -799,6 +900,28 @@ export function GlassCalendarClient({
           </div>
         </section>
       )}
+      <BookingCancellationModal
+        open={Boolean(cancelTarget)}
+        booking={
+          cancelTarget
+            ? {
+                id: cancelTarget.id,
+                booking_no: cancelTarget.booking_no,
+                customer_name: cancelTarget.customer_name,
+                event_category: cancelTarget.event_category,
+                event_date: cancelTarget.start_at,
+                total_amount: cancelTarget.total_amount,
+                total_paid: cancelTarget.total_paid,
+              }
+            : null
+        }
+        onClose={() => setCancelTarget(null)}
+        onSuccess={() => {
+          setCancelTarget(null);
+          setSelectedBooking(null);
+          router.refresh();
+        }}
+      />
     </div>
   );
 }

@@ -791,51 +791,53 @@ export function BookingDrawer({
             </dl>
           </fieldset>
 
-          {/* 11. Booking Date & Advance Payment Details */}
+          {/* 9. Booking Date & Advance Payment Details */}
           <fieldset className="space-y-3 rounded-xl border border-champagne/60 bg-ivory/40 p-4">
             <legend className="px-1 font-heading text-sm font-semibold uppercase tracking-wide text-royal">
               9. Booking Date &amp; Advance Payment Details
             </legend>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted">Booking Date *</label>
+                <label className="mb-1 block whitespace-nowrap text-xs font-medium text-muted">Booking Date *</label>
                 <input
                   type="date"
                   required
                   value={bookingDate}
                   onChange={(e) => setBookingDate(e.target.value)}
-                  className={inputCls}
+                  className={`${inputCls} h-10`}
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted">Advance Amount (₹)</label>
+                <label className="mb-1 block whitespace-nowrap text-xs font-medium text-muted">Advance Payment Date</label>
+                <input
+                  type="date"
+                  value={advancePaymentDate}
+                  onChange={(e) => setAdvancePaymentDate(e.target.value)}
+                  className={`${inputCls} h-10`}
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block whitespace-nowrap text-xs font-medium text-muted">Advance Amount (₹)</label>
                 <input
                   type="number"
                   min={0}
                   max={totals.finalAmount}
                   value={advanceAmount}
                   onChange={(e) => setAdvanceAmount(e.target.value)}
-                  className={inputCls}
+                  className={`${inputCls} h-10`}
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted">Advance Payment Date</label>
-                <input
-                  type="date"
-                  value={advancePaymentDate}
-                  onChange={(e) => setAdvancePaymentDate(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-muted">Payment Mode</label>
-                <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className={inputCls}>
+                <label className="mb-1 block whitespace-nowrap text-xs font-medium text-muted">Payment Method</label>
+                <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className={`${inputCls} h-10`}>
                   {PAYMENT_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted">Reference / UTR</label>
-                <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Optional" className={inputCls} />
+                <label className="mb-1 block whitespace-nowrap text-xs font-medium text-muted">Reference / UTR</label>
+                <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Optional" className={`${inputCls} h-10`} />
               </div>
             </div>
 

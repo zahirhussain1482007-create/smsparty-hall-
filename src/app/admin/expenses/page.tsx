@@ -3,44 +3,55 @@ import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { Card, EmptyState, Metric, PageHeader, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
 import { BarChart } from "@/components/charts";
+import { PAYMENT_MODES, isBankPaymentMode, paymentModeLabel } from "@/lib/constants";
 import { ensureRecurringSalaries } from "./actions";
 
 export default async function ExpenseDashboardPage({ searchParams }: {
   searchParams: Promise<{
+    q?: string;
     from?: string;
     to?: string;
     month?: string;
     year?: string;
     category?: string;
     status?: string;
+    mode?: string;
     booking?: string;
   }>;
 }) {
   await requireAdmin();
   await ensureRecurringSalaries();
   const sp = await searchParams;
+  const q = (sp.q ?? "").trim().toLowerCase();
   const supabase = await createClient();
 
   const [fnRes, moRes, salRes, catsRes, bookingsRes] = await Promise.all([
     supabase
       .from("function_expenses")
-      .select("id, booking_id, category_name, assigned_to_name, amount, payment_date, payment_status, bookings(booking_no, start_at, customers(full_name))")
+      .select("id, booking_id, category_name, assigned_to_name, amount, payment_date, payment_mode, payment_status, bookings(booking_no, start_at, customers(full_name))")
       .is("deleted_at", null)
       .order("payment_date", { ascending: false }),
     supabase
       .from("monthly_expenses")
-      .select("id, category_name, payee_name, month, year, amount, payment_date, payment_status")
+      .select("id, category_name, payee_name, month, year, amount, payment_date, payment_mode, payment_status")
       .is("deleted_at", null)
       .order("year", { ascending: false })
       .order("month", { ascending: false }),
     supabase
       .from("employee_salary_records")
-      .select("id, month, year, amount, payment_date, due_date, payment_status, employees(name, role_title)")
+      .select("id, month, year, amount, payment_date, due_date, payment_mode, payment_status, employees(name, role_title)")
       .order("year", { ascending: false })
       .order("month", { ascending: false }),
     supabase.from("expense_categories").select("id, name").is("deleted_at", null).order("name"),
     supabase.from("bookings").select("id, booking_no, customers(full_name)").is("deleted_at", null).order("booking_no", { ascending: false }).limit(100),
   ]);
+
+  const matchMode = (m?: string | null) => {
+    if (!sp.mode) return true;
+    const mode = m || "cash";
+    if (sp.mode === "bank_all") return isBankPaymentMode(mode);
+    return mode === sp.mode;
+  };
 
   const fnAll = (fnRes.data ?? []).filter((e) => {
     const b = e.bookings as unknown as { start_at?: string | null } | null;
@@ -51,7 +62,9 @@ export default async function ExpenseDashboardPage({ searchParams }: {
     if (sp.year && Number(fnDate.slice(0, 4)) !== Number(sp.year)) return false;
     if (sp.category && e.category_name !== sp.category) return false;
     if (sp.status && e.payment_status !== sp.status) return false;
+    if (!matchMode(e.payment_mode)) return false;
     if (sp.booking && e.booking_id !== sp.booking) return false;
+    if (q && !(e.assigned_to_name ?? "").toLowerCase().includes(q) && !e.category_name.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -64,6 +77,8 @@ export default async function ExpenseDashboardPage({ searchParams }: {
     if (sp.year && e.year !== Number(sp.year)) return false;
     if (sp.category && e.category_name !== sp.category) return false;
     if (sp.status && e.payment_status !== sp.status) return false;
+    if (!matchMode(e.payment_mode)) return false;
+    if (q && !e.payee_name.toLowerCase().includes(q) && !e.category_name.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -77,6 +92,11 @@ export default async function ExpenseDashboardPage({ searchParams }: {
     if (sp.year && e.year !== Number(sp.year)) return false;
     if (sp.category && !/salary/i.test(sp.category)) return false;
     if (sp.status && e.payment_status !== sp.status) return false;
+    if (!matchMode(e.payment_mode)) return false;
+    if (q) {
+      const emp = e.employees as unknown as { name: string; role_title: string } | null;
+      if (!(emp?.name ?? "").toLowerCase().includes(q) && !(emp?.role_title ?? "").toLowerCase().includes(q)) return false;
+    }
     return true;
   });
 
@@ -141,6 +161,7 @@ export default async function ExpenseDashboardPage({ searchParams }: {
       category: e.category_name,
       party: e.assigned_to_name || "—",
       date: e.payment_date,
+      mode: e.payment_mode || "cash",
       amount: Number(e.amount),
       status: e.payment_status,
       href: `/admin/expenses/functions?booking=${e.booking_id}`,
@@ -151,6 +172,7 @@ export default async function ExpenseDashboardPage({ searchParams }: {
       category: e.category_name,
       party: e.payee_name,
       date: e.payment_date || `${e.year}-${String(e.month).padStart(2, "0")}-01`,
+      mode: e.payment_mode || "cash",
       amount: Number(e.amount),
       status: e.payment_status,
       href: `/admin/expenses/monthly?month=${e.month}&year=${e.year}`,
@@ -163,6 +185,7 @@ export default async function ExpenseDashboardPage({ searchParams }: {
         category: "Employee Salary",
         party: emp ? `${emp.name} (${emp.role_title})` : "Employee",
         date: e.payment_date || e.due_date || `${e.year}-${String(e.month).padStart(2, "0")}-05`,
+        mode: e.payment_mode || "bank_transfer",
         amount: Number(e.amount),
         status: e.payment_status,
         href: "/admin/expenses/salaries",
@@ -191,6 +214,10 @@ export default async function ExpenseDashboardPage({ searchParams }: {
 
       {/* Filters */}
       <form className="flex flex-wrap items-end gap-2.5 rounded-xl border border-champagne/50 bg-white/90 p-4 shadow-xs">
+        <div>
+          <label className="mb-1 block text-[11px] text-muted">Search Name / Category</label>
+          <input name="q" defaultValue={sp.q ?? ""} placeholder="Payee, person, category..." className={`${inputCls} w-44 py-1.5 text-xs`} />
+        </div>
         <div>
           <label className="mb-1 block text-[11px] text-muted">From</label>
           <input type="date" name="from" defaultValue={sp.from ?? ""} className={`${inputCls} w-auto py-1.5 text-xs`} />
@@ -235,6 +262,14 @@ export default async function ExpenseDashboardPage({ searchParams }: {
           </select>
         </div>
         <div>
+          <label className="mb-1 block text-[11px] text-muted">Payment Method</label>
+          <select name="mode" defaultValue={sp.mode ?? ""} className={`${inputCls} w-auto py-1.5 text-xs`}>
+            <option value="">All Methods</option>
+            <option value="bank_all">Bank / Digital</option>
+            {PAYMENT_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </div>
+        <div>
           <label className="mb-1 block text-[11px] text-muted">Booking</label>
           <select name="booking" defaultValue={sp.booking ?? ""} className={`${inputCls} w-auto py-1.5 text-xs`}>
             <option value="">All Bookings</option>
@@ -246,7 +281,7 @@ export default async function ExpenseDashboardPage({ searchParams }: {
           </select>
         </div>
         <button className={`${btn.royal} py-1.5 text-xs`}>Apply</button>
-        {(sp.from || sp.to || sp.month || sp.year || sp.category || sp.status || sp.booking) && (
+        {(sp.q || sp.from || sp.to || sp.month || sp.year || sp.category || sp.status || sp.mode || sp.booking) && (
           <Link href="/admin/expenses" className={`${btn.secondary} py-1.5 text-xs`}>Reset</Link>
         )}
       </form>
@@ -287,6 +322,7 @@ export default async function ExpenseDashboardPage({ searchParams }: {
                   <th className={tableCls.th}>Category</th>
                   <th className={tableCls.th}>Assigned / Payee</th>
                   <th className={tableCls.th}>Date</th>
+                  <th className={tableCls.th}>Payment Method</th>
                   <th className={`${tableCls.th} text-right`}>Amount</th>
                   <th className={`${tableCls.th} text-center`}>Status</th>
                 </tr>
@@ -300,6 +336,11 @@ export default async function ExpenseDashboardPage({ searchParams }: {
                     <td className={`${tableCls.td} font-medium`}>{t.category}</td>
                     <td className={`${tableCls.td} text-muted`}>{t.party}</td>
                     <td className={`${tableCls.td} text-muted`}>{fmtDate(t.date)}</td>
+                    <td className={tableCls.td}>
+                      <span className="rounded bg-plum/10 px-2 py-0.5 text-xs font-medium text-plum">
+                        {paymentModeLabel(t.mode)}
+                      </span>
+                    </td>
                     <td className={`${tableCls.td} money text-right font-bold`}>{inr(t.amount)}</td>
                     <td className={`${tableCls.td} text-center`}>
                       <span className={t.status === "paid" ? "rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-[#16834A]" : "rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800"}>

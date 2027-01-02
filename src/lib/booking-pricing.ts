@@ -105,3 +105,105 @@ export function derivePaymentStatus(totalAmount: number, totalPaid: number): "Pe
   if (totalPaid >= totalAmount) return "Fully Paid";
   return "Partially Paid";
 }
+
+export type AllocationMeta = {
+  session?: BookingSession;
+  floorIds?: string[];
+  floorNames?: string[];
+  complimentaryRooms?: number;
+  acRooms?: number;
+  nonAcRooms?: number;
+};
+
+export function encodeAllocationMeta(meta: AllocationMeta): string {
+  return `[allocation:${JSON.stringify(meta)}]`;
+}
+
+export function decodeAllocationMeta(notes?: string | null): { meta: AllocationMeta | null; cleanNotes: string | null } {
+  if (!notes) return { meta: null, cleanNotes: null };
+  const match = notes.match(/\[allocation:(\{[\s\S]*?\})\]/);
+  if (!match) return { meta: null, cleanNotes: notes };
+  let parsed: AllocationMeta | null = null;
+  try {
+    parsed = JSON.parse(match[1]) as AllocationMeta;
+  } catch {
+    parsed = null;
+  }
+  const clean = notes.replace(/\[allocation:\{[\s\S]*?\}\]/g, "").trim();
+  return { meta: parsed, cleanNotes: clean || null };
+}
+
+export function inferSessionFromTimes(startAt: string, endAt: string): BookingSession {
+  const s = new Date(startAt);
+  const e = new Date(endAt);
+  const sHr = s.getHours();
+  const eHr = e.getHours();
+  if (sHr <= 10 && eHr >= 20) return "both";
+  if (sHr >= 14) return "evening";
+  return "morning";
+}
+
+export function inferFloorsAndRoomsFromAmount(params: {
+  totalAmount: number;
+  session: BookingSession;
+  floors: FloorConfig[];
+  acRoomPrice: number;
+  nonAcRoomPrice: number;
+}): { floorIds: string[]; floorNames: string[]; acRooms: number; nonAcRooms: number } | null {
+  const { totalAmount, session, floors, acRoomPrice, nonAcRoomPrice } = params;
+  if (!totalAmount || totalAmount <= 0 || !floors.length) return null;
+
+  const mult = session === "both" ? 2 : 1;
+  // Build unique floor combinations (1, 2, or 3 floors; deduplicating coupled 1&2 floor entries)
+  const uniqueFloors: FloorConfig[] = [];
+  const seenNames = new Set<string>();
+  for (const f of floors) {
+    if (!seenNames.has(f.name)) {
+      seenNames.add(f.name);
+      uniqueFloors.push(f);
+    }
+  }
+
+  const combos: FloorConfig[][] = [];
+  for (let i = 0; i < uniqueFloors.length; i++) {
+    combos.push([uniqueFloors[i]]);
+    for (let j = i + 1; j < uniqueFloors.length; j++) {
+      combos.push([uniqueFloors[i], uniqueFloors[j]]);
+      for (let k = j + 1; k < uniqueFloors.length; k++) {
+        combos.push([uniqueFloors[i], uniqueFloors[j], uniqueFloors[k]]);
+      }
+    }
+  }
+
+  // First prefer exact floor-only match (0 extra rooms), then smallest room count
+  let best: { floorIds: string[]; floorNames: string[]; acRooms: number; nonAcRooms: number; rooms: number } | null = null;
+  for (const combo of combos) {
+    const hallSum = combo.reduce((s, f) => s + Number(f.base_rate), 0) * mult;
+    const diff = totalAmount - hallSum;
+    if (diff < 0) continue;
+    for (let ac = 0; ac <= 5; ac++) {
+      for (let nonAc = 0; nonAc <= 5; nonAc++) {
+        if (ac * acRoomPrice + nonAc * nonAcRoomPrice === diff) {
+          const totalRooms = ac + nonAc;
+          if (!best || totalRooms < best.rooms) {
+            best = {
+              floorIds: combo.map((c) => c.id),
+              floorNames: combo.map((c) => c.name),
+              acRooms: ac,
+              nonAcRooms: nonAc,
+              rooms: totalRooms,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  if (!best) return null;
+  return {
+    floorIds: best.floorIds,
+    floorNames: best.floorNames,
+    acRooms: best.acRooms,
+    nonAcRooms: best.nonAcRooms,
+  };
+}

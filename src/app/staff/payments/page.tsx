@@ -58,14 +58,26 @@ export default async function StaffPaymentsPage({ searchParams }: {
     const subsequent_received = items
       .filter((i) => i.kind === "subsequent" || i.kind === "final" || i.kind === "adjustment")
       .reduce((s, i) => s + i.amount, 0);
-    const total_paid = items.reduce(
-      (s, i) => s + (i.kind === "refund" ? -i.amount : i.amount),
-      0,
-    );
+    const original_paid = items
+      .filter((i) => i.kind !== "refund")
+      .reduce((s, i) => s + i.amount, 0);
+    const refund_amount = items
+      .filter((i) => i.kind === "refund")
+      .reduce((s, i) => s + i.amount, 0);
+    const total_paid = original_paid - refund_amount;
     const total_amount = Number(b.total_amount);
-    const balance = total_amount - total_paid;
+    const isCancelled = b.status === "cancelled";
+    const balance = isCancelled ? null : total_amount - total_paid;
     const payment_status: AdminBookingPaymentSummary["payment_status"] =
-      balance > 0 ? "Pending" : balance === 0 ? "Fully Paid" : "Overpaid – Admin Review";
+      refund_amount > 0
+        ? "Refund"
+        : isCancelled
+          ? "Cancelled"
+          : (balance ?? 0) > 0
+            ? "Pending"
+            : (balance ?? 0) === 0
+              ? "Fully Paid"
+              : "Overpaid – Admin Review";
 
     const firstTxnNo = items[0]?.txn_no;
 
@@ -82,6 +94,8 @@ export default async function StaffPaymentsPage({ searchParams }: {
       total_amount,
       advance_received,
       subsequent_received,
+      original_paid,
+      refund_amount,
       total_paid,
       balance,
       payment_status,

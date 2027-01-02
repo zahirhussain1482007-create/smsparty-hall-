@@ -8,7 +8,7 @@ export default async function AdminCalendarPage() {
   await requireAdmin();
   const supabase = await createClient();
 
-  const [hallsRes, floorsRes, settingsRes, bookedFloorsRes, vendorsRes, bookingsRes, paymentsRes, balancesRes, assignRes] =
+  const [hallsRes, floorsRes, settingsRes, bookedFloorsRes, vendorsRes, bookingsRes, cancelMetaRes, paymentsRes, balancesRes, assignRes] =
     await Promise.all([
       supabase.from("halls").select("id, name, capacity").eq("is_active", true).is("deleted_at", null).order("name"),
       supabase.from("floors").select("id, code, name, base_rate, sort_order").eq("is_active", true).order("sort_order"),
@@ -24,7 +24,12 @@ export default async function AdminCalendarPage() {
         .from("bookings")
         .select("id, booking_no, hall_id, event_category, start_at, end_at, status, total_amount, notes, halls(name), customers(full_name, phone)")
         .is("deleted_at", null)
-        .in("status", ["confirmed", "completed"]),
+        .in("status", ["confirmed", "completed", "cancelled"]),
+      supabase
+        .from("bookings")
+        .select("id, cancellation_date, cancellation_reason, refund_amount, non_refundable_amount, refund_status")
+        .eq("status", "cancelled")
+        .is("deleted_at", null),
       supabase.from("payments").select("booking_id, txn_no, kind, amount").order("txn_no", { ascending: true }),
       supabase.from("booking_balances").select("booking_id, net_received, pending_balance"),
       supabase.from("vendor_assignments").select("booking_id, vendors(id, name)"),
@@ -83,6 +88,10 @@ export default async function AdminCalendarPage() {
     vendorMap.set(a.booking_id, [...(vendorMap.get(a.booking_id) ?? []), { id: v.id, name: v.name }]);
   });
 
+  const cancelMetaMap = new Map(
+    (cancelMetaRes.data ?? []).map((c) => [c.id, c]),
+  );
+
   const items: GlassBookingItem[] = (bookingsRes.data ?? []).map((b) => {
     const bal = balMap.get(b.id);
     const total_amount = Number(b.total_amount);
@@ -92,6 +101,7 @@ export default async function AdminCalendarPage() {
       pending_balance > 0 ? "Pending" : pending_balance === 0 ? "Fully Paid" : "Overpaid";
     const firstTxn = firstTxnByBooking.get(b.id);
     const vList = vendorMap.get(b.id) ?? [];
+    const cMeta = cancelMetaMap.get(b.id);
 
     return {
       id: b.id,
@@ -112,6 +122,11 @@ export default async function AdminCalendarPage() {
       payment_status,
       vendors: vList.map((v) => v.name),
       vendor_links: vList,
+      cancellation_date: cMeta?.cancellation_date ?? null,
+      cancellation_reason: cMeta?.cancellation_reason ?? null,
+      refund_amount: cMeta?.refund_amount != null ? Number(cMeta.refund_amount) : null,
+      non_refundable_amount: cMeta?.non_refundable_amount != null ? Number(cMeta.non_refundable_amount) : null,
+      refund_status: cMeta?.refund_status ?? null,
     };
   });
 

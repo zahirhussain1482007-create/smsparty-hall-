@@ -1,14 +1,25 @@
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { Card, EmptyState, Metric, PageHeader, btn, inr, tableCls } from "@/components/ui";
+import { Card, EmptyState, Metric, PageHeader, btn, inputCls, inr, tableCls } from "@/components/ui";
+import { VENDOR_CATEGORIES } from "@/lib/constants";
 import { deleteOrDeactivateVendor, toggleVendorActive } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function VendorsPage() {
+export default async function VendorsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; category?: string; status?: string; from?: string; to?: string }>;
+}) {
   await requireAdmin();
+  const sp = await searchParams;
+  const q = (sp.q ?? "").trim().toLowerCase();
+  const category = (sp.category ?? "").trim();
+  const status = (sp.status ?? "").trim();
+  const from = (sp.from ?? "").trim();
+  const to = (sp.to ?? "").trim();
   const supabase = await createClient();
 
   const [vendorsRes, agreementsRes, assignRes, refRes, commPayRes] = await Promise.all([
@@ -25,8 +36,15 @@ export default async function VendorsPage() {
       .select("amount, vendor_commissions(vendor_referrals(vendor_id))"),
   ]);
 
-  const vendors = vendorsRes.data ?? [];
-  const agreements = agreementsRes.error ? [] : (agreementsRes.data ?? []);
+  const allVendors = vendorsRes.data ?? [];
+  const vendors = allVendors.filter((v) => {
+    if (q && !v.name.toLowerCase().includes(q) && !(v.phone ?? "").toLowerCase().includes(q)) return false;
+    if (category && v.category !== category) return false;
+    if (status === "active" && !v.is_active) return false;
+    if (status === "inactive" && v.is_active) return false;
+    return true;
+  });
+  const agreements = (agreementsRes.error ? [] : (agreementsRes.data ?? []));
 
   const vendorStats = new Map<string, { bookings: Set<string>; agreed: number; commission: number }>();
   const agKeySet = new Set<string>();
@@ -87,6 +105,44 @@ export default async function VendorsPage() {
         <Metric label="Total Amount Paid" value={inr(totalAmountPaid)} />
         <Metric label="Total Commission Received" value={inr(totalCommissionReceived)} />
       </div>
+
+      {/* Search & Filters */}
+      <form className="flex flex-wrap items-end gap-2.5 rounded-xl border border-champagne/60 bg-white/90 p-4 shadow-xs">
+        <div className="relative min-w-[200px] flex-1">
+          <label className="mb-1 block text-[11px] font-medium text-muted">Search Vendor Name or Phone</label>
+          <div className="relative">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted" />
+            <input name="q" defaultValue={sp.q ?? ""} placeholder="Search vendor name or phone..." className={`${inputCls} pl-9`} />
+          </div>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-muted">Category</label>
+          <select name="category" defaultValue={category} className={`${inputCls} w-auto`}>
+            <option value="">All Categories</option>
+            {VENDOR_CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-muted">Status</label>
+          <select name="status" defaultValue={status} className={`${inputCls} w-auto`}>
+            <option value="">All Status</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-muted">From Date</label>
+          <input type="date" name="from" defaultValue={from} className={`${inputCls} w-auto`} />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-muted">To Date</label>
+          <input type="date" name="to" defaultValue={to} className={`${inputCls} w-auto`} />
+        </div>
+        <button type="submit" className={btn.royal}>Filter</button>
+        {(q || category || status || from || to) && (
+          <Link href="/admin/vendors" className={btn.secondary}>Reset</Link>
+        )}
+      </form>
 
       {/* Registered Vendors Only */}
       <Card title="Registered Vendors" className="overflow-hidden !p-0">

@@ -2,11 +2,12 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Edit3, Loader2, Trash2, X } from "lucide-react";
+import { Ban, Edit3, Loader2, X } from "lucide-react";
 import { EVENT_TYPES } from "@/lib/constants";
 import { btn, inputCls, inr } from "@/components/ui";
+import { BookingCancellationModal } from "@/components/booking-cancellation-modal";
 import { calculateBookingTotals, type BookingSession, type FloorConfig, type RoomPricingConfig } from "@/lib/booking-pricing";
-import { deleteAdminBookingAction, editAdminBookingAction } from "../actions";
+import { editAdminBookingAction } from "../actions";
 
 export function BookingEditDeleteClient({
   booking,
@@ -17,6 +18,9 @@ export function BookingEditDeleteClient({
   booking: {
     id: string;
     booking_no: number;
+    status: string;
+    total_amount: number;
+    total_paid: number;
     customer_id: string;
     customer_name: string;
     customer_phone: string;
@@ -39,7 +43,7 @@ export function BookingEditDeleteClient({
 }) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [pending, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
 
@@ -100,32 +104,23 @@ export function BookingEditDeleteClient({
     });
   }
 
-  function handleDelete() {
-    setErr(null);
-    start(async () => {
-      const res = await deleteAdminBookingAction(booking.id);
-      if (!res.ok) setErr(res.error ?? "Failed to delete booking.");
-      else {
-        setDeleteOpen(false);
-        router.push("/admin/calendar");
-        router.refresh();
-      }
-    });
-  }
-
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setEditOpen(true)} className={btn.secondary}>
-          <Edit3 className="h-4 w-4" />Edit Booking
-        </button>
-        <button
-          type="button"
-          onClick={() => setDeleteOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2 text-sm font-medium text-danger hover:bg-danger/20"
-        >
-          <Trash2 className="h-4 w-4" />Delete Booking
-        </button>
+        {booking.status !== "cancelled" && (
+          <>
+            <button type="button" onClick={() => setEditOpen(true)} className={btn.secondary}>
+              <Edit3 className="h-4 w-4" />Edit Booking
+            </button>
+            <button
+              type="button"
+              onClick={() => setCancelOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100"
+            >
+              <Ban className="h-4 w-4" />Cancel Booking
+            </button>
+          </>
+        )}
       </div>
 
       {/* Edit Modal */}
@@ -247,29 +242,24 @@ export function BookingEditDeleteClient({
         </div>
       )}
 
-      {/* Delete Confirmation Dialog */}
-      {deleteOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-plum/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-xl border border-danger/40 bg-white p-6 shadow-2xl">
-            <h3 className="font-heading text-xl font-semibold text-danger">Delete Booking #{String(booking.booking_no).padStart(3, "0")}?</h3>
-            <p className="mt-2 text-sm text-muted">
-              This will archive the booking for <b className="text-plum">{booking.customer_name}</b>, remove it from active calendar availability, and release its floor &amp; session slots. Historical payment and receipt records will be preserved for audit.
-            </p>
-            {err && <p className="mt-3 rounded bg-danger/10 p-2 text-xs text-danger">{err}</p>}
-            <div className="mt-5 flex gap-3">
-              <button type="button" onClick={() => setDeleteOpen(false)} className={`${btn.secondary} flex-1`}>Cancel</button>
-              <button
-                type="button"
-                disabled={pending}
-                onClick={handleDelete}
-                className="flex-1 rounded-lg bg-danger px-4 py-2 text-sm font-semibold text-white hover:bg-danger/90 disabled:opacity-60"
-              >
-                {pending ? "Deleting…" : "Confirm Delete"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <BookingCancellationModal
+        open={cancelOpen}
+        booking={{
+          id: booking.id,
+          booking_no: booking.booking_no,
+          customer_name: booking.customer_name,
+          event_category: booking.event_category,
+          event_date: booking.event_date,
+          total_amount: booking.total_amount,
+          total_paid: booking.total_paid,
+        }}
+        onClose={() => setCancelOpen(false)}
+        onSuccess={() => {
+          setCancelOpen(false);
+          router.push("/admin/calendar");
+          router.refresh();
+        }}
+      />
     </>
   );
 }

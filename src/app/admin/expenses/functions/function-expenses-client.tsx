@@ -58,6 +58,7 @@ type DraftRow = {
   quantity: string;
   unit_rate: string;
   amount: string;
+  payment_mode: string;
   payment_status: "paid" | "pending";
   notes: string;
 };
@@ -102,7 +103,6 @@ export function FunctionExpensesClient({
   const [paymentDate, setPaymentDate] = useState<string>(
     expenses[0]?.payment_date ?? booking.event_date.slice(0, 10)
   );
-  const [paymentMode, setPaymentMode] = useState<string>(expenses[0]?.payment_mode ?? "cash");
 
   // Build one consolidated draft row per active category + always include Other Expenses row
   const effectiveCategories: FnCategoryOption[] = categories.some((c) => /other/i.test(c.name))
@@ -134,6 +134,7 @@ export function FunctionExpensesClient({
         quantity: totalQty > 0 ? String(totalQty) : "",
         unit_rate: rate > 0 ? String(rate) : "",
         amount: totalAmt > 0 ? String(totalAmt) : "",
+        payment_mode: first?.payment_mode ?? "cash",
         payment_status: first?.payment_status ?? "paid",
         notes: first?.notes ?? first?.description ?? "",
       };
@@ -198,10 +199,8 @@ export function FunctionExpensesClient({
         quantity: r.expense_type === "quantity" ? Number(r.quantity || 0) : null,
         unit_name: r.unit_name,
         unit_rate: r.expense_type === "quantity" ? Number(r.unit_rate || 0) : null,
-        amount:
-          r.expense_type === "quantity"
-            ? Number(r.quantity || 0) * Number(r.unit_rate || 0)
-            : Number(r.amount || 0),
+        amount: r.expense_type === "quantity" ? Number(r.quantity || 0) * Number(r.unit_rate || 0) : Number(r.amount || 0),
+        payment_mode: r.payment_mode || "cash",
         payment_status: r.payment_status,
         notes: r.notes || null,
       };
@@ -211,7 +210,6 @@ export function FunctionExpensesClient({
       const res = await saveConsolidatedFunctionExpenses({
         booking_id: booking.id,
         payment_date: paymentDate,
-        payment_mode: paymentMode,
         items,
       });
       if (!res.ok) {
@@ -266,25 +264,16 @@ export function FunctionExpensesClient({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <input
-                type="date"
-                value={paymentDate}
-                onChange={(e) => setPaymentDate(e.target.value)}
-                disabled={isClosed}
-                className="rounded-lg border border-champagne/40 bg-white/10 px-2.5 py-1.5 text-white"
-              />
-              <select
-                value={paymentMode}
-                onChange={(e) => setPaymentMode(e.target.value)}
-                disabled={isClosed}
-                className="rounded-lg border border-champagne/40 bg-white/10 px-2.5 py-1.5 text-white"
-              >
-                {PAYMENT_MODES.map(([v, l]) => (
-                  <option key={v} value={v} className="text-plum">
-                    {l}
-                  </option>
-                ))}
-              </select>
+              <label className="flex items-center gap-1.5">
+                <span className="text-white/80">Date:</span>
+                <input
+                  type="date"
+                  value={paymentDate}
+                  onChange={(e) => setPaymentDate(e.target.value)}
+                  disabled={isClosed}
+                  className="rounded-lg border border-champagne/40 bg-white/10 px-2.5 py-1.5 text-white"
+                />
+              </label>
             </div>
           </header>
 
@@ -343,7 +332,7 @@ export function FunctionExpensesClient({
                   </div>
 
                   {/* Team & Responsible Person / Name */}
-                  <div className="grid gap-2 sm:grid-cols-2 lg:col-span-4">
+                  <div className="grid gap-2 sm:grid-cols-2 lg:col-span-3">
                     {catTeams.length > 0 && (
                       <select
                         value={row.team_id}
@@ -417,8 +406,21 @@ export function FunctionExpensesClient({
                     )}
                   </div>
 
-                  {/* Status & Notes */}
-                  <div className="grid grid-cols-2 gap-1.5 lg:col-span-2">
+                  {/* Payment Method, Status & Notes */}
+                  <div className="grid grid-cols-3 gap-1.5 lg:col-span-3">
+                    <select
+                      value={row.payment_mode}
+                      disabled={isClosed}
+                      aria-label={`${row.category_name} Payment Method`}
+                      onChange={(e) => updateRow(idx, { payment_mode: e.target.value })}
+                      className={`${inputCls} text-xs`}
+                    >
+                      {PAYMENT_MODES.filter(([v]) => v !== "other").map(([v, l]) => (
+                        <option key={v} value={v}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
                     <select
                       value={row.payment_status}
                       disabled={isClosed}

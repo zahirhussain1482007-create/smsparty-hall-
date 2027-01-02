@@ -5,7 +5,7 @@ export type EnquiryStatus = (typeof ENQUIRY_STATUSES)[number];
 
 export const STATUS_LABEL: Record<EnquiryStatus, string> = {
   new: "New", visited: "Visited", follow_up: "Follow-up", interested: "Interested",
-  negotiation: "Negotiation", converted: "Converted", lost: "Lost", cancelled: "Cancelled",
+  negotiation: "Negotiation", converted: "Confirmed", lost: "Lost", cancelled: "Cancelled",
 };
 
 export const STATUS_STYLE: Record<EnquiryStatus, string> = {
@@ -43,9 +43,24 @@ export const PAYMENT_KINDS = ["advance", "subsequent", "final", "refund", "adjus
 export type PaymentKind = (typeof PAYMENT_KINDS)[number];
 
 export const PAYMENT_MODES = [
-  ["cash", "Cash"], ["upi", "UPI"], ["card", "Card"],
-  ["bank_transfer", "Bank Transfer"], ["cheque", "Cheque"], ["other", "Other"],
+  ["upi", "UPI"],
+  ["bank_transfer", "Bank Transfer"],
+  ["card", "Card"],
+  ["cash", "Cash"],
+  ["cheque", "Cheque"],
+  ["other", "Other"],
 ] as const;
+
+export const BANK_DIGITAL_MODES = ["upi", "bank_transfer", "card", "cheque"] as const;
+
+export function isBankPaymentMode(mode: string): boolean {
+  return mode !== "cash";
+}
+
+export function paymentModeLabel(mode: string): string {
+  const found = PAYMENT_MODES.find(([k]) => k === mode);
+  return found ? found[1] : mode.replace("_", " ").toUpperCase();
+}
 
 export const VENDOR_CATEGORIES = [
   ["decoration", "Decoration"], ["photography", "Photography"], ["videography", "Videography"],
@@ -72,7 +87,7 @@ export const ENQUIRY_SOURCES = [
 export const NAV = [
   { href: "/admin", label: "Dashboard", icon: "LayoutDashboard" },
   { href: "/admin/calendar", label: "Booking Calendar", icon: "CalendarDays" },
-  { href: "/admin/enquiries", label: "Enquiries", icon: "MessageSquarePlus" },
+  { href: "/admin/enquiries", label: "Order Management", icon: "MessageSquarePlus" },
   { href: "/admin/payments", label: "Payments", icon: "IndianRupee" },
   { href: "/admin/vendors", label: "Vendors", icon: "Store" },
   { href: "/admin/expenses", label: "Expenses", icon: "Receipt" },

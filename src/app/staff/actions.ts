@@ -9,6 +9,7 @@ import {
   calculateBookingTotals,
   DEFAULT_FLOORS,
   DEFAULT_ROOM_PRICING,
+  encodeAllocationMeta,
   expandCoupledFloorIds,
   getComplimentaryRooms,
   sessionToTimes,
@@ -295,9 +296,21 @@ export async function createStaffBookingAction(
   }
 
   if (!hasMigration0004) {
+    const allocTag = encodeAllocationMeta({
+      session: payload.session,
+      floorIds: floorRows.map((f) => f.id),
+      floorNames: floorRows.map((f) => f.name),
+      complimentaryRooms,
+      acRooms,
+      nonAcRooms,
+    });
+    const fallbackNotes = [notesText, allocTag].filter(Boolean).join("\n");
     const res = await supabase
       .from("bookings")
-      .insert(baseBookingInsert)
+      .insert({
+        ...baseBookingInsert,
+        notes: fallbackNotes,
+      })
       .select("id, booking_no")
       .single();
     booking = res.data;

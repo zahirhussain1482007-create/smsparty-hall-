@@ -9,6 +9,7 @@ import {
   areAllFloorsBooked,
   calculateBookingTotals,
   DEFAULT_ROOM_PRICING,
+  encodeAllocationMeta,
   expandCoupledFloorIds,
   getComplimentaryRooms,
   sessionToTimes,
@@ -315,22 +316,49 @@ export async function editAdminBookingAction(payload: {
     })
     .eq("id", payload.booking_id);
 
-  if (ue) return { ok: false, error: ue.message };
+  if (ue) {
+    const isMissingCol = ue.code === "PGRST204" || ue.code === "42703" || ue.message.includes("column");
+    if (!isMissingCol) return { ok: false, error: ue.message };
 
-  // Replace floor allocations
-  await supabase.from("booking_floors").delete().eq("booking_id", payload.booking_id);
-  const floorAllocRows = sessionsToBook.flatMap((sess) =>
-    floorRows.map((f) => ({
-      booking_id: payload.booking_id,
-      floor_id: f.id,
-      event_date: payload.event_date,
-      session: sess,
-      rate: Number(f.base_rate),
-      is_confirmed: true,
-    })),
-  );
-  const { error: bfe } = await supabase.from("booking_floors").insert(floorAllocRows);
-  if (bfe) return { ok: false, error: bfe.message };
+    const allocTag = encodeAllocationMeta({
+      session: payload.session,
+      floorIds: floorRows.map((f) => f.id),
+      floorNames: floorRows.map((f) => f.name),
+      complimentaryRooms,
+      acRooms,
+      nonAcRooms,
+    });
+    const fallbackNotes = [payload.notes?.trim() || "", allocTag].filter(Boolean).join("\n");
+    const { error: baseErr } = await supabase
+      .from("bookings")
+      .update({
+        event_category: payload.event_type,
+        start_at: startAt,
+        end_at: endAt,
+        block_start: new Date(new Date(startAt).getTime() - setup * 60_000).toISOString(),
+        block_end: new Date(new Date(endAt).getTime() + cleanup * 60_000).toISOString(),
+        guest_count: payload.guest_count || null,
+        total_amount: totals.finalAmount,
+        notes: fallbackNotes,
+      })
+      .eq("id", payload.booking_id);
+    if (baseErr) return { ok: false, error: baseErr.message };
+  } else {
+    // Replace floor allocations when 0004 columns exist
+    await supabase.from("booking_floors").delete().eq("booking_id", payload.booking_id);
+    const floorAllocRows = sessionsToBook.flatMap((sess) =>
+      floorRows.map((f) => ({
+        booking_id: payload.booking_id,
+        floor_id: f.id,
+        event_date: payload.event_date,
+        session: sess,
+        rate: Number(f.base_rate),
+        is_confirmed: true,
+      })),
+    );
+    const { error: bfe } = await supabase.from("booking_floors").insert(floorAllocRows);
+    if (bfe) return { ok: false, error: bfe.message };
+  }
 
   // Sync vendor assignments (preserve existing vendor_agreements financial terms!)
   const uniqueVendorIds = Array.from(new Set(payload.vendor_ids.filter(Boolean)));
@@ -372,7 +400,9 @@ export async function editAdminBookingAction(payload: {
   revalidatePath(`/admin/bookings/${payload.booking_id}`);
   revalidatePath("/admin/bookings");
   revalidatePath("/admin/calendar");
+  revalidatePath("/admin/enquiries");
   revalidatePath("/admin/payments");
+  revalidatePath("/admin/payments/history");
   revalidatePath("/admin/reports");
   revalidatePath("/admin/expenses");
   revalidatePath("/admin/expenses/functions");
@@ -382,26 +412,320 @@ export async function editAdminBookingAction(payload: {
   return { ok: true };
 }
 
-export async function deleteAdminBookingAction(bookingId: string): Promise<{ ok: boolean; error?: string }> {
-  await requireAdmin();
-  const supabase = await createClient();
-
-  // Soft delete preserves payments, receipts, and financial audit history; trigger releases floor/session slots
-  const { error } = await supabase
-    .from("bookings")
-    .update({ deleted_at: new Date().toISOString(), status: "cancelled" })
-    .eq("id", bookingId);
-
-  if (error) return { ok: false, error: error.message };
-
-  revalidatePath("/admin/bookings");
+function revalidateBookingAndOrderPaths(bookingId: string, enquiryId?: string | null) {
+  revalidatePath("/admin");
   revalidatePath("/admin/calendar");
+  revalidatePath("/admin/bookings");
+  revalidatePath(`/admin/bookings/${bookingId}`);
+  revalidatePath("/admin/enquiries");
+  if (enquiryId) {
+    revalidatePath(`/admin/enquiries/${enquiryId}`);
+  }
   revalidatePath("/admin/payments");
+  revalidatePath("/admin/payments/history");
   revalidatePath("/admin/reports");
   revalidatePath("/admin/expenses");
   revalidatePath("/admin/expenses/functions");
-  revalidatePath("/admin");
   revalidatePath("/staff");
+}
 
+export async function cancelBookingWithRefundAction(input: {
+  bookingId: string;
+  refundApplicable: boolean;
+  refundAmount: number;
+  refundMode?: string;
+  reason?: string;
+}): Promise<{ ok: boolean; error?: string; enquiryId?: string | null }> {
+  const me = await requireAdmin();
+  const supabase = await createClient();
+
+  const cleanReason = input.reason?.trim() || null;
+  const requestedRefund = input.refundApplicable ? Math.max(0, Number(input.refundAmount) || 0) : 0;
+
+  if (input.refundApplicable && requestedRefund <= 0) {
+    return { ok: false, error: "Please enter a refund amount greater than ₹0, or select No Refund." };
+  }
+
+  // Primary path: atomic Postgres RPC (migration 0012)
+  const { data: rpcData, error: rpcError } = await supabase.rpc("cancel_booking_with_refund", {
+    p_booking_id: input.bookingId,
+    p_refund_applicable: input.refundApplicable,
+    p_refund_amount: requestedRefund,
+    p_reason: cleanReason,
+  });
+
+  const isMissingRpc =
+    !!rpcError &&
+    (rpcError.code === "PGRST202" ||
+      rpcError.code === "42883" ||
+      rpcError.message.toLowerCase().includes("cancel_booking_with_refund"));
+
+  if (!rpcError) {
+    const enquiryId = (rpcData as { enquiry_id?: string | null } | null)?.enquiry_id ?? null;
+    if (input.refundApplicable && requestedRefund > 0) {
+      const refRes = await markBookingRefundCompletedAction(input.bookingId, input.refundMode || "upi");
+      if (!refRes.ok) {
+        return { ok: false, error: refRes.error ?? "Booking cancelled, but refund processing failed." };
+      }
+    }
+    revalidateBookingAndOrderPaths(input.bookingId, enquiryId);
+    return { ok: true, enquiryId };
+  }
+
+  if (!isMissingRpc) {
+    return { ok: false, error: rpcError.message };
+  }
+
+  // Fallback path if 0012_booking_cancellation_refund.sql hasn't been executed yet
+  const { data: booking, error: fetchErr } = await supabase
+    .from("bookings")
+    .select("id, booking_no, customer_id, enquiry_id, status, total_amount, start_at, event_category")
+    .eq("id", input.bookingId)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (fetchErr || !booking) {
+    return { ok: false, error: fetchErr?.message ?? "Booking not found." };
+  }
+  if (booking.status === "cancelled") {
+    return { ok: false, error: "This booking has already been cancelled." };
+  }
+
+  const { data: balRow } = await supabase
+    .from("booking_balances")
+    .select("net_received")
+    .eq("booking_id", input.bookingId)
+    .maybeSingle();
+
+  const amountPaid = Number(balRow?.net_received ?? 0);
+  if (requestedRefund > amountPaid) {
+    return {
+      ok: false,
+      error: `Refund amount (₹${requestedRefund.toLocaleString("en-IN")}) cannot exceed amount paid (₹${amountPaid.toLocaleString("en-IN")}).`,
+    };
+  }
+
+  const nonRefundable = Math.max(0, Number(booking.total_amount ?? 0) - requestedRefund);
+  const refundStatus = "no_refund";
+  const nowIso = new Date().toISOString();
+
+  const { error: updErr } = await supabase
+    .from("bookings")
+    .update({
+      status: "cancelled",
+      cancellation_date: nowIso,
+      cancellation_reason: cleanReason,
+      refund_applicable: input.refundApplicable && requestedRefund > 0,
+      refund_amount: requestedRefund,
+      non_refundable_amount: nonRefundable,
+      refund_status: refundStatus,
+      cancelled_by: me.id,
+    })
+    .eq("id", input.bookingId);
+
+  if (updErr) {
+    // Minimal fallback if new columns don't exist yet
+    const { error: minUpdErr } = await supabase
+      .from("bookings")
+      .update({ status: "cancelled" })
+      .eq("id", input.bookingId);
+    if (minUpdErr) return { ok: false, error: minUpdErr.message };
+  }
+
+  // Release floor/session allocations without deleting the booking row
+  await supabase.from("booking_floors").delete().eq("booking_id", input.bookingId);
+
+  let targetEnquiryId = booking.enquiry_id as string | null;
+  if (targetEnquiryId) {
+    const { error: enqUpdErr } = await supabase
+      .from("enquiries")
+      .update({
+        status: "lost",
+        booking_status: "cancelled",
+        original_booking_amount: Number(booking.total_amount ?? 0),
+        refund_amount: requestedRefund,
+        non_refundable_amount: nonRefundable,
+        cancellation_date: nowIso,
+        cancellation_reason: cleanReason,
+        refund_status: refundStatus,
+        updated_at: nowIso,
+      })
+      .eq("id", targetEnquiryId);
+
+    if (enqUpdErr) {
+      await supabase
+        .from("enquiries")
+        .update({ status: "lost", updated_at: nowIso })
+        .eq("id", targetEnquiryId);
+    }
+  } else {
+    const { data: newEnq } = await supabase
+      .from("enquiries")
+      .insert({
+        customer_id: booking.customer_id,
+        event_type: booking.event_category,
+        event_date: booking.start_at ? booking.start_at.slice(0, 10) : null,
+        status: "lost",
+        booking_status: "cancelled",
+        original_booking_amount: Number(booking.total_amount ?? 0),
+        refund_amount: requestedRefund,
+        non_refundable_amount: nonRefundable,
+        cancellation_date: nowIso,
+        cancellation_reason: cleanReason,
+        refund_status: refundStatus,
+      })
+      .select("id")
+      .maybeSingle();
+
+    if (newEnq?.id) {
+      targetEnquiryId = newEnq.id;
+      await supabase.from("bookings").update({ enquiry_id: newEnq.id }).eq("id", input.bookingId);
+    }
+  }
+
+  if (targetEnquiryId) {
+    await supabase.from("enquiry_notes").insert({
+      enquiry_id: targetEnquiryId,
+      author_id: me.id,
+      body: `Booking #${booking.booking_no} cancelled. Refund: ₹${requestedRefund.toLocaleString("en-IN")} (${refundStatus ?? "not yet processed"}). Non-refundable: ₹${nonRefundable.toLocaleString("en-IN")}.${cleanReason ? ` Reason: ${cleanReason}` : ""}`,
+      kind: "note",
+    });
+  }
+
+  if (input.refundApplicable && requestedRefund > 0) {
+    const refRes = await markBookingRefundCompletedAction(input.bookingId, input.refundMode || "upi");
+    if (!refRes.ok) {
+      return { ok: false, error: refRes.error ?? "Booking cancelled, but refund processing failed." };
+    }
+  }
+
+  revalidateBookingAndOrderPaths(input.bookingId, targetEnquiryId);
+  return { ok: true, enquiryId: targetEnquiryId };
+}
+
+export async function markBookingRefundCompletedAction(
+  bookingId: string,
+  refundMode: string = "bank_transfer",
+): Promise<{ ok: boolean; error?: string }> {
+  const me = await requireAdmin();
+  const supabase = await createClient();
+  const safeMode = ["upi", "bank_transfer", "card", "cash", "cheque", "other"].includes(refundMode)
+    ? refundMode
+    : "bank_transfer";
+
+  // Primary path: atomic Postgres RPC (migration 0013)
+  const { data: rpcData, error: rpcError } = await supabase.rpc("process_booking_refund", {
+    p_booking_id: bookingId,
+    p_mode: safeMode,
+  });
+
+  const isMissingRpc =
+    !!rpcError &&
+    (rpcError.code === "PGRST202" ||
+      rpcError.code === "42883" ||
+      rpcError.message.toLowerCase().includes("process_booking_refund"));
+
+  if (!rpcError) {
+    const { data: bRow } = await supabase.from("bookings").select("enquiry_id").eq("id", bookingId).maybeSingle();
+    revalidateBookingAndOrderPaths(bookingId, bRow?.enquiry_id);
+    void rpcData;
+    return { ok: true };
+  }
+
+  if (!isMissingRpc) {
+    return { ok: false, error: rpcError.message };
+  }
+
+  // Fallback path if 0013 hasn't been executed yet
+  const { data: booking, error: fetchErr } = await supabase
+    .from("bookings")
+    .select("id, booking_no, enquiry_id, status, refund_amount, refund_status, total_amount, non_refundable_amount")
+    .eq("id", bookingId)
+    .maybeSingle();
+
+  if (fetchErr || !booking) {
+    return { ok: false, error: fetchErr?.message ?? "Booking not found." };
+  }
+  if (booking.status !== "cancelled") {
+    return { ok: false, error: "Only cancelled bookings can have their refund marked as completed." };
+  }
+  if (booking.refund_status === "refund_completed") {
+    return { ok: false, error: "Refund has already been marked as completed." };
+  }
+
+  const refundAmt = Number(booking.refund_amount ?? 0);
+  if (refundAmt <= 0) {
+    return { ok: false, error: "Refund amount is ₹0." };
+  }
+
+  // Prevent duplicate refund transactions
+  const { data: existingRefund } = await supabase
+    .from("payments")
+    .select("id")
+    .eq("booking_id", bookingId)
+    .eq("kind", "refund")
+    .limit(1)
+    .maybeSingle();
+
+  if (existingRefund) {
+    return { ok: false, error: "A refund transaction has already been recorded for this booking." };
+  }
+
+  const { error: payErr } = await supabase.rpc("record_payment", {
+    p_booking: bookingId,
+    p_kind: "refund",
+    p_amount: refundAmt,
+    p_mode: safeMode,
+    p_txn_date: new Date().toISOString().slice(0, 10),
+    p_reference: "REFUND-COMPLETED",
+    p_notes: `Cancellation refund completed for Booking #${booking.booking_no}`,
+  });
+  if (payErr) {
+    return { ok: false, error: payErr.message };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: updErr } = await supabase
+    .from("bookings")
+    .update({
+      refund_status: "refund_completed",
+      refund_completed_at: nowIso,
+    })
+    .eq("id", bookingId);
+
+  if (updErr) {
+    return { ok: false, error: updErr.message };
+  }
+
+  if (booking.enquiry_id) {
+    await supabase
+      .from("enquiries")
+      .update({
+        refund_status: "refund_completed",
+        updated_at: nowIso,
+      })
+      .eq("id", booking.enquiry_id);
+
+    await supabase.from("enquiry_notes").insert({
+      enquiry_id: booking.enquiry_id,
+      author_id: me.id,
+      body: `Refund of ₹${refundAmt.toLocaleString("en-IN")} marked as Refund Completed for Booking #${booking.booking_no}.`,
+      kind: "note",
+    });
+  }
+
+  await supabase.from("booking_cancellation_logs").insert({
+    booking_id: bookingId,
+    enquiry_id: booking.enquiry_id,
+    action: "refund_completed",
+    original_amount: Number(booking.total_amount ?? 0),
+    refund_amount: refundAmt,
+    non_refundable_amount: Number(booking.non_refundable_amount ?? 0),
+    refund_status: "refund_completed",
+    reason: "Admin marked refund as completed",
+    actor_id: me.id,
+  });
+
+  revalidateBookingAndOrderPaths(bookingId, booking.enquiry_id);
   return { ok: true };
 }

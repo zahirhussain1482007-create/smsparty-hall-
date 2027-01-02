@@ -1,16 +1,21 @@
 import Link from "next/link";
+import { Search } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { Card, EmptyState, Metric, PageHeader, btn, fmtDate, inr, tableCls } from "@/components/ui";
+import { Card, EmptyState, Metric, PageHeader, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
 import { FunctionExpensesClient, type FnExpenseRow } from "./function-expenses-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function FunctionExpensesPage({ searchParams }: {
-  searchParams: Promise<{ booking?: string }>;
+  searchParams: Promise<{ booking?: string; q?: string; from?: string; to?: string; status?: string }>;
 }) {
   await requireAdmin();
   const sp = await searchParams;
+  const q = (sp.q ?? "").trim().toLowerCase();
+  const from = (sp.from ?? "").trim();
+  const to = (sp.to ?? "").trim();
+  const statusFilter = (sp.status ?? "").trim();
   const supabase = await createClient();
 
   const [bookingsRes, catsRes, teamsRes, allFnExpRes, allClosuresRes] = await Promise.all([
@@ -67,12 +72,25 @@ export default async function FunctionExpensesPage({ searchParams }: {
   }
 
   // Keep active bookings + any archived/deleted bookings that already have financial expense records
-  const bookings = (rawBookings ?? []).filter(
+  const allSyncedBookings = (rawBookings ?? []).filter(
     (b) => !b.deleted_at || expByBooking.has(b.id)
   );
+  const bookings = allSyncedBookings.filter((b) => {
+    const cname = (b.customers as unknown as { full_name: string } | null)?.full_name ?? "";
+    const evDate = b.start_at.slice(0, 10);
+    if (q && !cname.toLowerCase().includes(q) && !b.event_category.toLowerCase().includes(q) && !String(b.booking_no).includes(q.replace(/^#/, ""))) {
+      return false;
+    }
+    if (from && evDate < from) return false;
+    if (to && evDate > to) return false;
+    if (statusFilter === "closed" && !(closedMap.get(b.id) ?? false)) return false;
+    if (statusFilter === "open" && (closedMap.get(b.id) ?? false)) return false;
+    if (statusFilter === "cancelled" && b.status !== "cancelled") return false;
+    return true;
+  });
 
-  const selectedId = sp.booking || bookings[0]?.id || "";
-  const selectedBooking = bookings.find((b) => b.id === selectedId) ?? null;
+  const selectedId = sp.booking || bookings[0]?.id || allSyncedBookings[0]?.id || "";
+  const selectedBooking = allSyncedBookings.find((b) => b.id === selectedId) ?? null;
 
   let expenses: FnExpenseRow[] = [];
   let closure: { is_closed: boolean; closed_at: string | null; reopen_reason: string | null } | null = null;
@@ -144,6 +162,37 @@ export default async function FunctionExpensesPage({ searchParams }: {
       ) : (
         <>
           {/* Event-wise Expense Management Table */}
+          <form className="flex flex-wrap items-end gap-2.5 rounded-xl border border-champagne/60 bg-white/90 p-4 shadow-xs">
+            <div className="relative min-w-[200px] flex-1">
+              <label className="mb-1 block text-[11px] font-medium text-muted">Search Customer, Event or Booking #</label>
+              <div className="relative">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted" />
+                <input name="q" defaultValue={sp.q ?? ""} placeholder="Search name, event, or #1..." className={`${inputCls} pl-9`} />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-muted">From Date</label>
+              <input type="date" name="from" defaultValue={from} className={`${inputCls} w-auto`} />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-muted">To Date</label>
+              <input type="date" name="to" defaultValue={to} className={`${inputCls} w-auto`} />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-muted">Statement Status</label>
+              <select name="status" defaultValue={statusFilter} className={`${inputCls} w-auto`}>
+                <option value="">All Status</option>
+                <option value="open">Open</option>
+                <option value="closed">Closed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+            <button type="submit" className={btn.royal}>Filter</button>
+            {(q || from || to || statusFilter) && (
+              <Link href="/admin/expenses/functions" className={btn.secondary}>Reset</Link>
+            )}
+          </form>
+
           <Card className="overflow-hidden p-0">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-champagne/40 px-5 py-3.5">
               <div>

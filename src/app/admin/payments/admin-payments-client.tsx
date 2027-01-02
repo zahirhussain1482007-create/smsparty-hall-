@@ -1,11 +1,13 @@
 "use client";
 
-import { Fragment, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronUp, Loader2, Receipt, Search, X } from "lucide-react";
+import { CheckCircle2, Loader2, Receipt, Search, X } from "lucide-react";
 import { EmptyState, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
+import { paymentModeLabel } from "@/lib/constants";
 import { recordAdminPaymentAction } from "./actions";
+import { markBookingRefundCompletedAction } from "@/app/admin/bookings/actions";
 import { recordStaffPaymentJsonAction } from "@/app/staff/payments/actions";
 
 export type PaymentTxnItem = {
@@ -35,16 +37,20 @@ export type AdminBookingPaymentSummary = {
   total_amount: number;
   advance_received: number;
   subsequent_received: number;
+  original_paid: number;
+  refund_amount: number;
+  approved_refund?: number;
   total_paid: number;
-  balance: number;
-  payment_status: "Pending" | "Fully Paid" | "Overpaid – Admin Review";
+  balance: number | null;
+  payment_status: "Pending" | "Fully Paid" | "Refund" | "Cancelled" | "Overpaid – Admin Review";
   items: PaymentTxnItem[];
 };
 
 const PAYMENT_MODES_OPTIONS = [
-  ["cash", "Cash"],
   ["upi", "UPI"],
   ["bank_transfer", "Bank Transfer"],
+  ["card", "Card"],
+  ["cash", "Cash"],
   ["cheque", "Cheque"],
 ] as const;
 
@@ -60,8 +66,11 @@ export function AdminPaymentsClient({
   const isStaff = portalMode === "staff";
   const router = useRouter();
   const [search, setSearch] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [modeFilter, setModeFilter] = useState("");
   const [selectedId, setSelectedId] = useState<string>(initialBookingId ?? "");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // Payment form state
   const [kind, setKind] = useState<"advance" | "subsequent" | "final">("subsequent");
@@ -78,26 +87,30 @@ export function AdminPaymentsClient({
 
   const searchMatches = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return bookings.slice(0, 8);
-    return bookings.filter((b) => {
-      return (
-        b.customer_name.toLowerCase().includes(q) ||
-        b.customer_phone.toLowerCase().includes(q) ||
-        b.txn_id.toLowerCase().includes(q) ||
-        String(b.booking_no).includes(q) ||
-        `#${b.booking_no}`.includes(q)
-      );
+    const hasFilter = Boolean(q || dateFrom || dateTo || statusFilter || modeFilter);
+    const list = bookings.filter((b) => {
+      if (q) {
+        const match =
+          b.customer_name.toLowerCase().includes(q) ||
+          b.customer_phone.toLowerCase().includes(q) ||
+          b.txn_id.toLowerCase().includes(q) ||
+          String(b.booking_no).includes(q) ||
+          `#${b.booking_no}`.includes(q);
+        if (!match) return false;
+      }
+      const evDate = b.event_date.slice(0, 10);
+      if (dateFrom && evDate < dateFrom) return false;
+      if (dateTo && evDate > dateTo) return false;
+      if (statusFilter && b.payment_status !== statusFilter) return false;
+      if (modeFilter && !b.items.some((i) => i.mode === modeFilter)) return false;
+      return true;
     });
-  }, [bookings, search]);
+    return hasFilter ? list : list.slice(0, 8);
+  }, [bookings, search, dateFrom, dateTo, statusFilter, modeFilter]);
 
   const selectedBooking = useMemo(
     () => bookings.find((b) => b.booking_id === selectedId) ?? null,
     [bookings, selectedId],
-  );
-
-  const historyRows = useMemo(
-    () => bookings.filter((b) => b.items.length > 0),
-    [bookings],
   );
 
   function selectBooking(b: AdminBookingPaymentSummary) {
@@ -106,8 +119,9 @@ export function AdminPaymentsClient({
     setSuccessInfo(null);
     setAuthorizeOverpay(false);
     setAuthorizeCancelled(false);
-    setAmount(b.balance > 0 ? String(b.balance) : "");
-    setKind(b.items.length === 0 ? "advance" : b.balance > 0 ? "final" : "subsequent");
+    const bal = b.balance ?? 0;
+    setAmount(bal > 0 ? String(bal) : "");
+    setKind(b.items.length === 0 ? "advance" : bal > 0 ? "final" : "subsequent");
   }
 
   function statusBadge(status: AdminBookingPaymentSummary["payment_status"]) {
@@ -116,6 +130,9 @@ export function AdminPaymentsClient({
     }
     if (status === "Pending") {
       return "inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800";
+    }
+    if (status === "Cancelled") {
+      return "inline-block rounded-full bg-plum/10 px-3 py-1 text-xs font-semibold text-plum";
     }
     return "inline-block rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700";
   }
@@ -135,7 +152,7 @@ export function AdminPaymentsClient({
       setFormErr("This booking is cancelled. Tick Admin authorization to record a payment.");
       return;
     }
-    if (amt > selectedBooking.balance && !authorizeOverpay) {
+    if (selectedBooking.balance !== null && amt > selectedBooking.balance && !authorizeOverpay) {
       setFormErr("Amount exceeds the remaining balance. Tick Admin authorization to record an overpayment.");
       return;
     }
@@ -198,21 +215,78 @@ export function AdminPaymentsClient({
           )}
         </div>
 
-        <div className="relative mt-3">
-          <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted" />
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="relative lg:col-span-2">
+            <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search customer name, phone, TXN-1, or #1…"
+              className={`${inputCls} py-2.5 pl-10 text-sm`}
+            />
+          </div>
           <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search customer name, phone number, TXN-1, or #1…"
-            className={`${inputCls} py-2.5 pl-10 text-sm`}
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            aria-label="Event Date From"
+            className={inputCls}
           />
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            aria-label="Event Date To"
+            className={inputCls}
+          />
+          <select
+            value={modeFilter}
+            onChange={(e) => setModeFilter(e.target.value)}
+            aria-label="Filter by Payment Method"
+            className={inputCls}
+          >
+            <option value="">All Methods</option>
+            {PAYMENT_MODES_OPTIONS.map(([k, l]) => (
+              <option key={k} value={k}>{l}</option>
+            ))}
+          </select>
+          <div className="flex gap-1.5">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter by Payment Status"
+              className={inputCls}
+            >
+              <option value="">All Status</option>
+              <option value="Pending">Pending</option>
+              <option value="Fully Paid">Fully Paid</option>
+              <option value="Refund">Refund</option>
+              <option value="Cancelled">Cancelled</option>
+            </select>
+            {(search || dateFrom || dateTo || statusFilter || modeFilter) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setDateFrom("");
+                  setDateTo("");
+                  setStatusFilter("");
+                  setModeFilter("");
+                }}
+                className={btn.secondary}
+                title="Reset filters"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-4 overflow-x-auto rounded-lg border border-champagne/50">
           {!searchMatches.length ? (
             <EmptyState title="No matching bookings" hint="Try searching by another name, phone, or booking number." />
           ) : (
-            <table className={`${tableCls.table} min-w-[820px]`}>
+            <table className={`${tableCls.table} min-w-[920px]`}>
               <thead className="bg-[#302039] text-xs uppercase tracking-wider text-white">
                 <tr>
                   <th className={tableCls.th}>Transaction ID</th>
@@ -222,6 +296,7 @@ export function AdminPaymentsClient({
                   <th className={tableCls.th}>Event Date</th>
                   <th className={`${tableCls.th} text-right`}>Agreed</th>
                   <th className={`${tableCls.th} text-right`}>Total Paid</th>
+                  <th className={`${tableCls.th} text-right`}>Refund</th>
                   <th className={`${tableCls.th} text-right`}>Balance</th>
                   <th className={`${tableCls.th} text-center`}>Status</th>
                 </tr>
@@ -229,13 +304,28 @@ export function AdminPaymentsClient({
               <tbody className={tableCls.tbody}>
                 {searchMatches.map((b) => {
                   const isSel = b.booking_id === selectedId;
+                  const modes = Array.from(new Set(b.items.map((i) => paymentModeLabel(i.mode))));
                   return (
                     <tr
                       key={b.booking_id}
                       onClick={() => selectBooking(b)}
                       className={`${tableCls.tr} cursor-pointer ${isSel ? "bg-[#E9E2ED]/70 ring-1 ring-inset ring-royal" : ""}`}
                     >
-                      <td className={`${tableCls.td} font-semibold text-plum`}>{b.txn_id}</td>
+                      <td className={`${tableCls.td} font-semibold text-plum`}>
+                        <div>{b.txn_id}</div>
+                        {modes.length > 0 && (
+                          <div className="mt-0.5 flex flex-wrap gap-1">
+                            {modes.map((m) => (
+                              <span
+                                key={m}
+                                className="rounded bg-plum/10 px-1.5 py-0.5 text-[10px] font-medium text-plum"
+                              >
+                                {m}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
                       <td className={`${tableCls.td} font-medium text-plum`}>{b.customer_name}</td>
                       <td className={`${tableCls.td} text-muted`}>{b.customer_phone}</td>
                       <td className={`${tableCls.td} font-semibold text-[#50365F]`}>#{b.booking_no}</td>
@@ -243,10 +333,23 @@ export function AdminPaymentsClient({
                       <td className={`${tableCls.td} money text-right`}>{inr(b.total_amount)}</td>
                       <td className={`${tableCls.td} money text-right font-semibold`}>{inr(b.total_paid)}</td>
                       <td
-                        className={`${tableCls.td} money text-right font-bold`}
-                        style={{ color: b.balance > 0 ? "#DC2626" : "#16834A" }}
+                        className={`${tableCls.td} money text-right font-semibold`}
+                        style={{ color: b.refund_amount > 0 ? "#DC2626" : "#6B7280" }}
                       >
-                        {inr(b.balance)}
+                        {inr(b.refund_amount)}
+                      </td>
+                      <td
+                        className={`${tableCls.td} money text-right font-bold`}
+                        style={{
+                          color:
+                            b.balance === null
+                              ? "#6B7280"
+                              : b.balance > 0
+                                ? "#DC2626"
+                                : "#16834A",
+                        }}
+                      >
+                        {b.balance === null ? "N/A" : inr(b.balance)}
                       </td>
                       <td className={`${tableCls.td} text-center`}>
                         <span className={statusBadge(b.payment_status)}>{b.payment_status}</span>
@@ -298,19 +401,66 @@ export function AdminPaymentsClient({
                 <dd className="money text-plum">{inr(selectedBooking.subsequent_received)}</dd>
               </div>
               <div className="flex justify-between">
-                <dt className="font-medium text-plum">Total Amount Paid</dt>
+                <dt className="text-muted">Original Collected</dt>
+                <dd className="money text-plum">{inr(selectedBooking.original_paid)}</dd>
+              </div>
+              {selectedBooking.refund_amount > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-red-700">Refund Processed</dt>
+                  <dd className="money font-semibold text-red-600">−{inr(selectedBooking.refund_amount)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <dt className="font-medium text-plum">Total Amount Paid (Net)</dt>
                 <dd className="money font-bold text-plum">{inr(selectedBooking.total_paid)}</dd>
               </div>
               <div className="flex justify-between border-t border-champagne/40 pt-3 text-base">
                 <dt className="font-semibold text-plum">Outstanding Balance</dt>
                 <dd
                   className="money font-bold"
-                  style={{ color: selectedBooking.balance > 0 ? "#DC2626" : "#16834A" }}
+                  style={{
+                    color:
+                      selectedBooking.balance === null
+                        ? "#6B7280"
+                        : selectedBooking.balance > 0
+                          ? "#DC2626"
+                          : "#16834A",
+                  }}
                 >
-                  {inr(selectedBooking.balance)}
+                  {selectedBooking.balance === null ? "N/A" : inr(selectedBooking.balance)}
                 </dd>
               </div>
             </dl>
+
+            {!isStaff &&
+              selectedBooking.booking_status === "cancelled" &&
+              (selectedBooking.approved_refund ?? 0) > 0 &&
+              selectedBooking.refund_amount === 0 && (
+                <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 text-xs">
+                  <p className="font-semibold text-plum">
+                    Approved Cancellation Refund: {inr(selectedBooking.approved_refund ?? 0)}
+                  </p>
+                  <p className="mt-0.5 text-muted">
+                    Click below once the refund has been paid to sync the refund transaction across the CRM.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => {
+                      setFormErr(null);
+                      start(async () => {
+                        const res = await markBookingRefundCompletedAction(selectedBooking.booking_id);
+                        if (!res.ok) setFormErr(res.error ?? "Failed to process refund.");
+                        else router.refresh();
+                      });
+                    }}
+                    className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                    {pending ? "Processing…" : "Process Approved Refund"}
+                  </button>
+                </div>
+              )}
           </section>
 
           {/* 4. Record Payment Form */}
@@ -360,9 +510,16 @@ export function AdminPaymentsClient({
               <span className="text-xs font-semibold uppercase tracking-wide text-muted">Remaining Balance</span>
               <span
                 className="money text-xl font-bold"
-                style={{ color: selectedBooking.balance > 0 ? "#DC2626" : "#16834A" }}
+                style={{
+                  color:
+                    selectedBooking.balance === null
+                      ? "#6B7280"
+                      : selectedBooking.balance > 0
+                        ? "#DC2626"
+                        : "#16834A",
+                }}
               >
-                {inr(selectedBooking.balance)}
+                {selectedBooking.balance === null ? "N/A" : inr(selectedBooking.balance)}
               </span>
             </div>
 
@@ -432,7 +589,7 @@ export function AdminPaymentsClient({
                 </div>
               </div>
 
-              {!isStaff && Number(amount) > selectedBooking.balance && (
+              {!isStaff && selectedBooking.balance !== null && Number(amount) > selectedBooking.balance && (
                 <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
                   <input
                     type="checkbox"
@@ -464,185 +621,6 @@ export function AdminPaymentsClient({
           </section>
         </div>
       )}
-
-      {/* 5. Consolidated Payment History Table with Inline Expansion */}
-      <section className={`${glassCard} overflow-hidden`}>
-        <header className="border-b border-champagne/40 px-6 py-4">
-          <h2 className="font-heading text-lg font-semibold text-plum">Payment History</h2>
-          <p className="text-xs text-muted">
-            One consolidated row per booking. Click any row to expand advance, subsequent, and final payment details.
-          </p>
-        </header>
-
-        {!historyRows.length ? (
-          <div className="p-6">
-            <EmptyState title="No payments recorded yet" hint="Payments recorded above will appear here consolidated per booking." />
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className={`${tableCls.table} min-w-[900px]`}>
-              <thead className="bg-[#302039] text-xs uppercase tracking-wider text-white">
-                <tr>
-                  <th className={tableCls.th}>Transaction ID</th>
-                  <th className={tableCls.th}>Customer</th>
-                  <th className={tableCls.th}>Booking ID</th>
-                  <th className={tableCls.th}>Payment Dates</th>
-                  <th className={`${tableCls.th} text-right`}>Total Paid</th>
-                  <th className={`${tableCls.th} text-right`}>Balance</th>
-                  <th className={`${tableCls.th} text-center`}>Status</th>
-                  <th className={`${tableCls.th} text-center`}>Details</th>
-                </tr>
-              </thead>
-              <tbody className={tableCls.tbody}>
-                {historyRows.map((r) => {
-                  const isExpanded = expandedId === r.booking_id;
-                  const advDate = r.items.find((i) => i.kind === "advance")?.txn_date ?? null;
-                  const partDates = r.items
-                    .filter((i) => i.kind === "subsequent" || i.kind === "adjustment")
-                    .map((i) => i.txn_date);
-                  const latestTxnDate = r.items.length ? r.items[r.items.length - 1].txn_date : null;
-                  const fullDate =
-                    r.items.find((i) => i.kind === "final")?.txn_date ??
-                    (r.balance <= 0 ? latestTxnDate : null);
-                  return (
-                    <Fragment key={r.booking_id}>
-                      <tr
-                        onClick={() => setExpandedId(isExpanded ? null : r.booking_id)}
-                        className={`${tableCls.tr} cursor-pointer`}
-                      >
-                        <td className={`${tableCls.td} font-semibold text-plum`}>{r.txn_id}</td>
-                        <td className={`${tableCls.td} font-medium text-plum`}>{r.customer_name}</td>
-                        <td className={tableCls.td}>
-                          {isStaff ? (
-                            <span className="font-semibold text-[#50365F]">#{r.booking_no}</span>
-                          ) : (
-                            <Link
-                              href={`/admin/bookings/${r.booking_id}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="font-semibold text-[#50365F] hover:underline"
-                            >
-                              #{r.booking_no}
-                            </Link>
-                          )}
-                          {r.booking_date && (
-                            <div className="text-[11px] text-muted">Booked: {fmtDate(r.booking_date)}</div>
-                          )}
-                        </td>
-                        <td className={`${tableCls.td} text-xs`}>
-                          {advDate && (
-                            <div>
-                              <span className="text-muted">Adv:</span> <b className="text-plum">{fmtDate(advDate)}</b>
-                            </div>
-                          )}
-                          {partDates.length > 0 && (
-                            <div>
-                              <span className="text-muted">Part:</span>{" "}
-                              <span className="text-plum">{partDates.map((d) => fmtDate(d)).join(", ")}</span>
-                            </div>
-                          )}
-                          {fullDate && (
-                            <div>
-                              <span className="font-medium text-emerald-700">Full:</span>{" "}
-                              <b className="text-emerald-800">{fmtDate(fullDate)}</b>
-                            </div>
-                          )}
-                        </td>
-                        <td className={`${tableCls.td} money text-right text-base font-bold text-plum`}>
-                          {inr(r.total_paid)}
-                        </td>
-                        <td
-                          className={`${tableCls.td} money text-right text-base font-bold`}
-                          style={{ color: r.balance > 0 ? "#DC2626" : "#16834A" }}
-                        >
-                          {inr(r.balance)}
-                        </td>
-                        <td className={`${tableCls.td} text-center`}>
-                          <span className={statusBadge(r.payment_status)}>{r.payment_status}</span>
-                        </td>
-                        <td className={`${tableCls.td} text-center text-muted`}>
-                          {isExpanded ? <ChevronUp className="mx-auto h-4 w-4" /> : <ChevronDown className="mx-auto h-4 w-4" />}
-                        </td>
-                      </tr>
-
-                      {isExpanded && (
-                        <tr className="bg-ivory/70">
-                          <td colSpan={8} className="px-6 py-4">
-                            <div className="mb-3 grid gap-3 rounded-lg border border-champagne/50 bg-white p-3.5 text-xs sm:grid-cols-4">
-                              <div>
-                                <span className="text-muted">Booking Date:</span>{" "}
-                                <b className="text-plum">{r.booking_date ? fmtDate(r.booking_date) : fmtDate(r.event_date)}</b>
-                              </div>
-                              <div>
-                                <span className="text-muted">Advance Date:</span>{" "}
-                                <b className="text-plum">{advDate ? fmtDate(advDate) : "—"}</b>
-                              </div>
-                              <div>
-                                <span className="text-muted">Part Payment Dates:</span>{" "}
-                                <b className="text-plum">{partDates.length ? partDates.map((d) => fmtDate(d)).join(", ") : "—"}</b>
-                              </div>
-                              <div>
-                                <span className="text-muted">Full Payment Date:</span>{" "}
-                                <b className="text-emerald-700">{fullDate ? fmtDate(fullDate) : "Pending"}</b>
-                              </div>
-                            </div>
-                            <div className="mb-3 grid gap-3 rounded-lg border border-champagne/50 bg-white p-3.5 text-xs sm:grid-cols-3">
-                              <div>
-                                <span className="text-muted">Total Booking Amount:</span>{" "}
-                                <b className="money text-plum">{inr(r.total_amount)}</b>
-                              </div>
-                              <div>
-                                <span className="text-muted">Total Paid:</span>{" "}
-                                <b className="money text-plum">{inr(r.total_paid)}</b>
-                              </div>
-                              <div>
-                                <span className="text-muted">Outstanding Balance:</span>{" "}
-                                <b className="money" style={{ color: r.balance > 0 ? "#DC2626" : "#16834A" }}>
-                                  {inr(r.balance)}
-                                </b>
-                              </div>
-                            </div>
-
-                            <div className="space-y-2">
-                              {r.items.map((item) => (
-                                <div
-                                  key={item.id}
-                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-champagne/40 bg-white px-4 py-2.5 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-semibold capitalize text-plum">{item.kind} Payment</span>{" "}
-                                    <span className="text-muted">(TXN-{item.txn_no})</span>
-                                    <span className="ml-2 text-muted">
-                                      · {fmtDate(item.txn_date)} · <span className="uppercase">{item.mode.replace("_", " ")}</span>
-                                      {item.reference ? ` · Ref: ${item.reference}` : ""} · By {item.recorded_by}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-3">
-                                    <span className="money font-bold text-plum">
-                                      {item.kind === "refund" ? "−" : ""}{inr(item.amount)}
-                                    </span>
-                                    {item.receipt_id && !isStaff && (
-                                      <Link
-                                        href={`/admin/receipts/${item.receipt_id}`}
-                                        className="font-semibold text-royal hover:underline"
-                                      >
-                                        {item.receipt_no || "Receipt"}
-                                      </Link>
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
     </div>
   );
 }

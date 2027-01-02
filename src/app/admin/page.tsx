@@ -5,19 +5,30 @@ import {
   CalendarCheck2,
   CalendarDays,
   IndianRupee,
+  Landmark,
   MessageSquarePlus,
+  Search,
   Store,
   Wallet,
 } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { EmptyState, Metric, fmtDate, inr, tableCls } from "@/components/ui";
+import { EmptyState, Metric, btn, fmtDate, inputCls, inr, tableCls } from "@/components/ui";
+import { BarChart } from "@/components/charts";
 import { MonthlyRevenueChart, type MonthlyMetricPoint } from "@/components/monthly-revenue-chart";
 import { ConsolidatedPaymentsTable } from "@/components/consolidated-payments-table";
-import { buildConsolidatedPayments } from "@/lib/payments";
+import { buildConsolidatedPayments, computePaymentCollectionSummary } from "@/lib/payments";
 
-export default async function AdminDashboardPage() {
+export default async function AdminDashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; from?: string; to?: string }>;
+}) {
   const me = await requireAdmin();
+  const sp = await searchParams;
+  const q = (sp.q ?? "").trim().toLowerCase();
+  const from = (sp.from ?? "").trim();
+  const to = (sp.to ?? "").trim();
   const supabase = await createClient();
 
   const now = new Date();
@@ -29,6 +40,7 @@ export default async function AdminDashboardPage() {
     totalEnqRes,
     monthEnqRes,
     activeBookingsRes,
+    cancelledCountRes,
     balancesRes,
     paymentsRes,
     commissionsRes,
@@ -48,6 +60,11 @@ export default async function AdminDashboardPage() {
       .is("deleted_at", null)
       .neq("status", "cancelled")
       .order("start_at", { ascending: true }),
+    supabase
+      .from("bookings")
+      .select("id", { count: "exact", head: true })
+      .is("deleted_at", null)
+      .eq("status", "cancelled"),
     supabase.from("booking_balances").select("booking_id, net_received, pending_balance"),
     supabase
       .from("payments")
@@ -68,6 +85,7 @@ export default async function AdminDashboardPage() {
 
   const totalEnquiries = totalEnqRes.count ?? 0;
   const monthlyEnquiries = monthEnqRes.count ?? 0;
+  const cancelledBookingsCount = cancelledCountRes.count ?? 0;
 
   const activeBookings = activeBookingsRes.data ?? [];
   const confirmedBookings = activeBookings.filter((b) => b.status === "confirmed");
@@ -87,10 +105,10 @@ export default async function AdminDashboardPage() {
   }, 0);
 
   const payments = paymentsRes.data ?? [];
-  const totalReceived = payments.reduce(
-    (sum, p) => sum + (p.kind === "refund" ? -Number(p.amount) : Number(p.amount)),
-    0,
-  );
+  const collectionSummary = computePaymentCollectionSummary(payments);
+  const grossCollections = collectionSummary.grossTotal;
+  const totalRefunds = collectionSummary.totalRefunds;
+  const totalReceived = collectionSummary.totalNet;
 
   // Advance received per booking (for Pending Payments Overview)
   const advByBooking = new Map<string, number>();
@@ -222,6 +240,34 @@ export default async function AdminDashboardPage() {
         </div>
       </section>
 
+      {/* Dashboard Search & Calendar Date Filter */}
+      <form className={`${glassCard} flex flex-wrap items-end gap-3 p-4`}>
+        <div className="relative min-w-[220px] flex-1">
+          <label className="mb-1 block text-[11px] font-medium text-muted">Search Customer or Booking</label>
+          <div className="relative">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted" />
+            <input
+              name="q"
+              defaultValue={sp.q ?? ""}
+              placeholder="Search name, event, or #booking..."
+              className={`${inputCls} pl-9`}
+            />
+          </div>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-muted">From Date</label>
+          <input type="date" name="from" defaultValue={from} className={`${inputCls} w-auto`} />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-muted">To Date</label>
+          <input type="date" name="to" defaultValue={to} className={`${inputCls} w-auto`} />
+        </div>
+        <button type="submit" className={btn.royal}>Filter</button>
+        {(q || from || to) && (
+          <Link href="/admin" className={btn.secondary}>Reset</Link>
+        )}
+      </form>
+
       {/* 2. Four KPI Summary Cards (Standardised Global Metric Component) */}
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Metric
@@ -237,7 +283,11 @@ export default async function AdminDashboardPage() {
         <Metric
           label="Confirmed Bookings"
           value={totalConfirmedBookings}
-          hint={`${monthlyConfirmedBookings} scheduled this month`}
+          hint={
+            cancelledBookingsCount > 0
+              ? `${monthlyConfirmedBookings} this month · ${cancelledBookingsCount} cancelled`
+              : `${monthlyConfirmedBookings} scheduled this month`
+          }
           icon={
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#E9E2ED]/80 text-[#302039]">
               <CalendarCheck2 className="h-4 w-4" />
@@ -247,7 +297,7 @@ export default async function AdminDashboardPage() {
         <Metric
           label="Customer Outstanding"
           value={inr(totalOutstanding)}
-          hint="Agreed total minus payments"
+          hint="Active bookings minus net paid"
           icon={
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#D6B875]/25 text-[#7a5d1c]">
               <Wallet className="h-4 w-4" />
@@ -257,7 +307,11 @@ export default async function AdminDashboardPage() {
         <Metric
           label="Total Amount Received"
           value={inr(totalReceived)}
-          hint="Net of recorded transactions"
+          hint={
+            totalRefunds > 0
+              ? `Gross ${inr(grossCollections)} − Refunds ${inr(totalRefunds)}`
+              : "Net of recorded transactions"
+          }
           tone="emerald"
           icon={
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-100 text-emerald-800">
@@ -265,6 +319,69 @@ export default async function AdminDashboardPage() {
             </span>
           }
         />
+      </section>
+
+      {/* 2B. Bank vs Cash Collection Overview */}
+      <section className={`${glassCard} p-5`}>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-heading text-lg font-semibold text-plum">Bank vs Cash Collection Overview</h2>
+            <p className="text-xs text-muted">
+              Centralised net collections across Bank / Digital (UPI, Bank Transfer, Card) and Cash.
+            </p>
+          </div>
+          <Link
+            href="/admin/reports/collections"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#302039] hover:underline"
+          >
+            Payment Collection Report <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 lg:col-span-3">
+            <Metric
+              label="Total Bank Collection"
+              value={inr(collectionSummary.netBank)}
+              hint={`Gross ${inr(collectionSummary.grossBank)} · Refunds ${inr(collectionSummary.bankRefunds)}`}
+              icon={
+                <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#E9E2ED]/80 text-[#302039]">
+                  <Landmark className="h-4 w-4" />
+                </span>
+              }
+            />
+            <Metric
+              label="Total Cash Collection"
+              value={inr(collectionSummary.netCash)}
+              hint={`Gross ${inr(collectionSummary.grossCash)} · Refunds ${inr(collectionSummary.cashRefunds)}`}
+              icon={
+                <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-100 text-emerald-800">
+                  <Wallet className="h-4 w-4" />
+                </span>
+              }
+            />
+            <Metric
+              label="Total Refunds"
+              value={inr(collectionSummary.totalRefunds)}
+              hint="Processed bank & cash refunds"
+            />
+            <Metric
+              label="Net Collections"
+              value={inr(collectionSummary.totalNet)}
+              hint="Net Bank + Net Cash"
+            />
+          </div>
+          <div className="rounded-xl border border-champagne/40 bg-ivory/50 p-4 lg:col-span-2">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">Bank vs Cash Comparison</p>
+            <BarChart
+              data={[
+                { label: "Net Bank (UPI / Transfer / Card)", value: Math.max(collectionSummary.netBank, 0) },
+                { label: "Net Cash (Cash)", value: Math.max(collectionSummary.netCash, 0) },
+                { label: "Total Refunds", value: collectionSummary.totalRefunds },
+              ]}
+            />
+          </div>
+        </div>
       </section>
 
       {/* 3. Vendor Commission Overview */}
@@ -311,9 +428,25 @@ export default async function AdminDashboardPage() {
             </Link>
           </header>
           <div className="p-4">
-            {upcomingRes.data?.length ? (
+            {upcomingRes.data?.filter((b) => {
+              const name = (b.customers as unknown as { full_name: string } | null)?.full_name ?? "";
+              const d = b.start_at.slice(0, 10);
+              if (q && !name.toLowerCase().includes(q) && !b.event_category.toLowerCase().includes(q) && !String(b.booking_no).includes(q.replace(/^#/, ""))) return false;
+              if (from && d < from) return false;
+              if (to && d > to) return false;
+              return true;
+            }).length ? (
               <ul className="divide-y divide-champagne/30">
-                {upcomingRes.data.map((b) => {
+                {upcomingRes.data
+                  .filter((b) => {
+                    const name = (b.customers as unknown as { full_name: string } | null)?.full_name ?? "";
+                    const d = b.start_at.slice(0, 10);
+                    if (q && !name.toLowerCase().includes(q) && !b.event_category.toLowerCase().includes(q) && !String(b.booking_no).includes(q.replace(/^#/, ""))) return false;
+                    if (from && d < from) return false;
+                    if (to && d > to) return false;
+                    return true;
+                  })
+                  .map((b) => {
                   const c = b.customers as unknown as { full_name: string } | null;
                   const h = b.halls as unknown as { name: string } | null;
                   return (

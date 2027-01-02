@@ -31,10 +31,31 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: Cambria, Georgia, serif;
+  font-size: 14.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 h1, h2, h3, h4, .font-heading, button, input, textarea, select, table {
   font-family: Cambria, Georgia, serif;
+}
+
+h1 {
+  font-size: clamp(1.5rem, 2vw, 1.75rem);
+  line-height: 1.25;
+  font-weight: 600;
+}
+
+h2 {
+  font-size: 1.1875rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+h3 {
+  font-size: 1rem;
+  line-height: 1.35;
+  font-weight: 600;
 }
 
 h1, h2, h3, .font-heading {
